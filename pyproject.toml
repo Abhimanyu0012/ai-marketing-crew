@@ -1,0 +1,22 @@
+[project]
+name = "marketing_crew"
+version = "0.1.0"
+description = "marketing_crew using crewAI"
+authors = [{ name = "Your Name", email = "you@example.com" }]
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "crewai[tools,google-genai]>=1.15.52,<2.0.0",
+    "litellm>=1.113.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["agents", "crew.jsonc", "tools", "knowledge", "skills"]
+
+[tool.crewai]
+type = "crew"
+definition = "crew.jsonc"
+project_id = "f7bb0238-44ac-46fb-8a1a-4480f3e2f66d"
