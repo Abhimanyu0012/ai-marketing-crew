@@ -1,5 +1,6 @@
-## MotoGear 7‑Day Instagram Calendar  
-*(Target: 18‑35 yr bike & car owners, India – mix of Reels, Carousels & Static posts)*  
+## MotoGear 7‑Day Instagram Calendar
+> **Disclaimer:** Fictional, unedited AI-generated draft — illustrative example only. Not a published or client-approved content calendar.
+*(Target: 18‑35 yr bike & car owners, India – mix of Reels, Carousels & Static posts)*
 
 | Day | Post Type | Idea & Hook | Full Caption | Hashtags (5) | Call‑to‑Action | Image / Video Description |
 |-----|-----------|-------------|--------------|--------------|----------------|---------------------------|
