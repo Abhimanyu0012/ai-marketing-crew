@@ -13,7 +13,7 @@ COPY agents ./agents
 COPY briefs ./briefs
 COPY crew.jsonc eval.jsonc ./
 
-RUN pip install --no-cache-dir -e . \
+RUN pip install --no-cache-dir -e ".[api]" \
     && useradd --create-home --shell /usr/sbin/nologin appuser \
     && mkdir -p /app/outputs \
     && chown -R appuser:appuser /app
