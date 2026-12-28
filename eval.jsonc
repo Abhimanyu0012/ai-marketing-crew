@@ -1,36 +1,29 @@
-// crewai-eval — what "good" means for this crew.
-//
-// Written from your last run: every criterion below is a task's own
-// `expected_output`, which is the bar the crew set for itself. Say what YOU
-// want judged and the next `crewai eval` uses it.
-//
-// Each entry in `criteria` is one yes/no question about the final output, asked
-// and answered on its own. Write them so they can be answered from the output
-// alone — specific to this crew's job, not "is it well written".
-//
-// `task_criteria` and `agent_criteria` ask about one step instead: keyed by a
-// task's name or an agent's role, judged against that step's own output.
-//
-// `assertions` are checked in code, never by a judge: contains, not_contains,
-// regex, min_length, json_parses.
+// crewai-eval — quality criteria and deterministic assertions for AI Marketing Crew.
 {
   "schema": "crewai.eval/v1",
   "dataset": [
     {
-      "id": "trace-1",
+      "id": "motogear-phase2",
       "inputs": {
+        "brand_name": "MotoGear",
         "audience": "18-35 year old bike and car owners in India",
-        "brand": "MotoGear, a bike and car accessories e-commerce brand",
-        "goal": "get 1000 new Instagram followers and 50 orders in one month"
+        "platforms": "Instagram",
+        "campaign_duration": "7-day content sprint (within a 1-month growth plan)"
       },
-      "expected_output": "A markdown list covering Day 1 to Day 7.",
+      "expected_output": "A 7-row markdown table (Day 1 to Day 7) with 9 required columns, varied formats/hooks, realistic CTAs, and [VERIFY ...] placeholders for unverified details.",
       "criteria": [
-        "The final output satisfies the task's expected output: A markdown list covering Day 1 to Day 7."
+        "Does the calendar include a clear fictional/illustrative draft disclaimer?",
+        "Does every day include Day/Platform, Funnel Stage, Content Format, Creative Concept & Hook, Full Caption, CTA, Hashtags, Visual Direction, and KPI to Monitor?",
+        "Does the calendar avoid invented prices, discount codes, stock scarcity, fake influencer/customer quotes, and unsupported safety/performance guarantees?"
       ],
       "task_criteria": {
         "analyze_the_brand_brand_task": [
-          "The task's output satisfies its expected output: A structured strategy document in markdown with the four sections above."
+          "Does the strategy include Audience Personas, Pain Points, Brand Positioning, Content Pillars, Funnel Strategy, Weekly Objectives, and Suggested KPIs?"
         ]
+      },
+      "assertions": {
+        "contains": ["Day 1", "Day 7", "VERIFY"],
+        "not_contains": ["Swipe Up", "FAST100", "ADVENT50", "MG10", "@RiderRohan"]
       }
     }
   ]

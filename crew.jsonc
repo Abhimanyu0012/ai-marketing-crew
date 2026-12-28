@@ -13,10 +13,10 @@
 
       // What the task should accomplish
       // Use {placeholder} inputs here; crewai run prompts for missing values
-      "description": "Analyze the brand {brand} selling to {audience}. Produce a marketing strategy with: 1) target audience personas, 2) three content pillars, 3) key platforms, 4) one-month goals and KPIs. Goal to achieve: {goal}.",
+      "description": "Analyze {brand} (Category: {product_category}) targeting {audience} over {campaign_duration} on {platforms}. Brand voice: {brand_voice}. Core pillars to consider: {content_pillars}. Marketing objective: {goal}. Verified commercial facts available: {verified_facts}. Produce a structured markdown strategy with these exact 7 sections: 1) Audience Personas, 2) Pain Points, 3) Brand Positioning, 4) Content Pillars, 5) Funnel Strategy (Awareness, Consideration, Conversion, Community/Retention), 6) Weekly Objectives, and 7) Suggested KPIs. Do NOT invent prices, discount codes, stock counts, influencer deals, customer testimonials, product specs, safety/performance guarantees, or deadlines.",
 
       // Clear definition of what the output should look like
-      "expected_output": "A structured strategy document in markdown with the four sections above.",
+      "expected_output": "A structured markdown strategy document containing all 7 required sections (Audience Personas, Pain Points, Brand Positioning, Content Pillars, Funnel Strategy, Weekly Objectives, Suggested KPIs) with zero fabricated claims.",
 
       // Optional task guardrail(s) validate output before completion
       // Use "guardrail" for one rule or "guardrails" for many
@@ -55,10 +55,10 @@
 
       // What the task should accomplish
       // Use {placeholder} inputs here; crewai run prompts for missing values
-      "description": "Using the strategy from the previous task, create a 7-day Instagram content calendar. For each day give: post type (Reel, Carousel or Static), the idea, a full caption, 5 hashtags, a call to action, and an image or video description.",
+      "description": "Using the strategy from the previous task as context, create a 7-day {platforms} content calendar for {brand_name} ({audience}) in a {brand_voice} voice. Verified commercial facts: {verified_facts}. Cover Day 1 to Day 7 in a markdown table with these exact columns: Day / Platform | Funnel Stage | Content Format | Creative Concept & Hook | Full Caption | CTA | Hashtags | Visual Direction | KPI to Monitor. Ensure variety across formats and pillars with zero repetitive hooks. STRICT FACTUALITY: never invent product prices, discount codes, stock availability, influencer partnerships, customer testimonials, product specifications, safety/performance guarantees, or promotion deadlines—use explicit placeholders like [VERIFY PRICE], [VERIFY OFFER], [VERIFY SPECS], or [VERIFY CTA LINK] whenever verified facts are missing, and use only realistic platform CTAs (no deprecated Swipe Up).",
 
       // Clear definition of what the output should look like
-      "expected_output": "A markdown list covering Day 1 to Day 7.",
+      "expected_output": "A markdown document starting with a fictional/illustrative draft disclaimer, followed by a 7-row markdown table (Day 1 to Day 7) containing all 9 required columns, varied formats/hooks, realistic CTAs, and [VERIFY ...] placeholders for any unverified commercial details.",
 
       // Optional task guardrail(s) validate output before completion
       // Use "guardrail" for one rule or "guardrails" for many
@@ -140,7 +140,19 @@
   // Use {placeholder} in agent or task text, for example:
   // "description": "Research {topic} and write a brief"
   // `crewai run` prompts for any placeholders missing from this object.
-  "inputs": {"audience": "18-35 year old bike and car owners in India", "brand": "MotoGear, a bike and car accessories e-commerce brand", "goal": "get 1000 new Instagram followers and 50 orders in one month"}
+  "inputs": {
+    "brand": "MotoGear — Indian e-commerce brand selling everyday bike and car accessories for commuters and weekend riders.",
+    "brand_name": "MotoGear",
+    "brand_description": "Indian e-commerce brand selling everyday bike and car accessories for commuters and weekend riders.",
+    "product_category": "Bike and Car Accessories (E-Commerce)",
+    "audience": "18-35 year old bike and car owners in India",
+    "goal": "Grow Instagram awareness and drive qualified profile visits and product inquiries over one month",
+    "brand_voice": "Practical, direct, rider-friendly, zero hype, no exaggerated claims",
+    "content_pillars": "Practical DIY & Fitment Guides; Everyday Commute & Road-Trip Utility; Product Care & Honest Buyer Education",
+    "platforms": "Instagram",
+    "campaign_duration": "7-day content sprint (within a 1-month growth plan)",
+    "verified_facts": "None provided. Do not invent prices, discount codes, stock counts, influencers, testimonials, specifications, guarantees, or deadlines; use [VERIFY ...] placeholders."
+  }
 }
 
 

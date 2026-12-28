@@ -1,49 +1,56 @@
 # AI Marketing Crew
 
-A multi-agent AI system built with CrewAI. Give it a brand brief and it produces a marketing strategy and a ready-to-post 7-day Instagram content calendar.
+A configurable, evaluable two-agent **CrewAI** marketing workflow powered by **Groq** (`groq/openai/gpt-oss-120b`). Given a validated JSON brand brief, it runs a sequential strategy-to-calendar pipeline, checks factual claims against verified brand data, and produces an 8-dimension quality evaluation report.
 
-## How it works
+> **Important:** Generated strategies, calendars, and evaluation reports are **unapproved drafts** for portfolio demonstration and human review. This project does **not** connect to live social media publishing APIs or claim live campaign performance.
 
-1. **Senior Digital Marketing Strategist** analyzes the brand and audience, then writes a strategy: personas, content pillars, platforms, goals and KPIs.
-2. **Instagram Content Creator** reads that strategy and writes a 7-day calendar: post type, idea, caption, hashtags, call to action and visual direction.
+---
 
-The two tasks run in sequence, and the strategy is passed to the content task as context.
+## Architecture
 
-## Example
+1. **Configurable Brand Brief (`briefs/*.json` + `src/marketing_crew/brief.py`)**
+   - Validates required fields (`brand_name`, `brand_description`, `product_category`, `target_audience`, `marketing_objective`, `brand_voice`, `content_pillars`, `platforms`, `campaign_duration`) and optional `verified_info`.
+2. **Sequential Two-Agent Crew (`crew.jsonc` + `agents/*.jsonc`)**
+   - **Agent 1 — Senior Digital Marketing Strategist (`senior_digital_marketing_strat.jsonc`):** Produces a 7-section strategy (`Audience Personas`, `Pain Points`, `Brand Positioning`, `Content Pillars`, `Funnel Strategy`, `Weekly Objectives`, `Suggested KPIs`).
+   - **Agent 2 — Social Media Content Creator (`instagram_content_creator_for_.jsonc`):** Receives Agent 1's strategy output as `context` and generates a 7-day calendar with 9 structured columns, realistic platform CTAs, and `[VERIFY ...]` placeholders wherever pricing, offers, specs, or stock are unverified.
+3. **Factual-Claim Validator & 8-Dimension Evaluator (`src/marketing_crew/validator.py`, `src/marketing_crew/evaluator.py`)**
+   - Checks 7-day structure, required fields, duplicate hooks/captions, and unverified prices, promo codes, stock scarcity, deadlines, testimonials, guarantees, or deprecated CTAs (`Swipe Up`).
+   - Scores 8 dimensions (`Brand relevance`, `Audience relevance`, `Content variety`, `Funnel coverage`, `CTA quality`, `Factual accuracy`, `Repetition`, `Platform suitability`) into an inspectable markdown/JSON report.
 
-- Brand: MotoGear, a bike and car accessories e-commerce brand
-- Audience: 18-35 year old bike and car owners in India
-- Goal: 1000 new Instagram followers and 50 orders in one month
+---
 
-The full output for this brief is in `content_calendar.md`.
+## Setup & Environment Variables
 
-## Tech stack
-
-- Python
-- CrewAI
-- Groq (LLM provider)
-
-## Run it yourself
-
-1. Install CrewAI and clone this repo.
-2. Create a `.env` file with your own key:
-   ```
+1. Clone this repository and ensure Python `3.10–3.13` and CrewAI are installed.
+2. Create a `.env` file (never commit `.env` or API keys):
+   ```env
    MODEL=groq/openai/gpt-oss-120b
-   GROQ_API_KEY=your_key_here
+   GROQ_API_KEY=your_groq_api_key_here
    ```
-3. Run:
-   ```
+3. Run the CrewAI workflow:
+   ```bash
    crewai install
    crewai run
    ```
+4. Run the deterministic evaluation & automated tests (no API credits needed; uses mocked LLM responses in tests):
+   ```bash
+   python -m unittest discover -s tests -v
+   ```
 
-The brand, audience and goal inputs are set in `crew.jsonc`.
+---
 
-## What I learned
+## Sample Evidence & Outputs (MotoGear Draft)
 
-- Clear agent roles and task descriptions matter most for output quality.
-- Passing one task's output into the next gives much better results than running agents separately.
+- **Sample Input Brief:** [`briefs/motogear.json`](briefs/motogear.json)
+- **Generated Strategy Draft:** [`examples/motogear_strategy.md`](examples/motogear_strategy.md)
+- **Cleaned 7-Day Calendar Draft:** [`content_calendar.md`](content_calendar.md)
+- **Evaluation Report:** [`examples/motogear_evaluation_report.md`](examples/motogear_evaluation_report.md)
+- **Captured Execution Log:** [`examples/execution_log.txt`](examples/execution_log.txt)
 
-## Credits
+---
 
-Built by Abhimanyu, BBA Digital Marketing student. Based on the open-source CrewAI framework and its example crews (crewAIInc/crewAI-examples).
+## Known Limitations
+
+- Requires a valid `GROQ_API_KEY` for live `crewai run` execution; automated tests mock LLM responses to avoid API credit usage.
+- Generated calendars are drafts requiring human verification of `[VERIFY PRICE]`, `[VERIFY OFFER]`, `[VERIFY SPECS]`, and `[VERIFY CTA LINK]` placeholders before publishing.
+- No direct Instagram/Meta publishing or live analytics API integration is implemented.
