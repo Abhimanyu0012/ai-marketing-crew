@@ -1,0 +1,506 @@
+(() => {
+  "use strict";
+
+  const state = {
+    workspace: "demo",
+    summary: null,
+    activeProjectId: "",
+    analytics: null,
+    activeSection: "overview",
+  };
+
+  const titles = {
+    overview: "Overview",
+    research: "Research",
+    strategy: "Strategy",
+    campaign: "Campaign Studio",
+    approvals: "Approvals",
+    analytics: "Analytics",
+    reports: "Reports",
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function esc(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function showBanner(msg, type = "info") {
+    const el = $("statusBanner");
+    if (!msg) {
+      el.hidden = true;
+      return;
+    }
+    el.textContent = msg;
+    el.className = `status-banner ${type}`;
+    el.hidden = false;
+  }
+
+  function headers(extra = {}) {
+    const h = {
+      "X-Workspace-Id": ($("workspaceInput").value || "demo").trim(),
+      ...extra,
+    };
+    const key = ($("apiKeyInput").value || "").trim();
+    if (key) h["X-API-Key"] = key;
+    return h;
+  }
+
+  async function apiFetch(path, opts = {}) {
+    const res = await fetch(path, {
+      ...opts,
+      headers: headers(opts.headers || {}),
+    });
+    const contentType = res.headers.get("content-type") || "";
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      if (contentType.includes("application/json")) {
+        const data = await res.json().catch(() => ({}));
+        detail = data.error || data.detail || detail;
+      }
+      throw new Error(detail);
+    }
+    return contentType.includes("application/json") ? res.json() : res.text();
+  }
+
+  function getActiveProject() {
+    const projects = state.summary?.projects || [];
+    return projects.find((p) => p.project_id === state.activeProjectId) || projects[0] || null;
+  }
+
+  function matchesProject(item, project) {
+    if (!project || !item) return false;
+    if (item.project_id && item.project_id === project.project_id) return true;
+    const b1 = String(item.brand_name || "").trim().toLowerCase();
+    const b2 = String(project.brand_name || "").trim().toLowerCase();
+    return Boolean(b1 && b2 && b1 === b2);
+  }
+
+  function renderAll() {
+    const project = getActiveProject();
+    renderOverview(project);
+    renderResearch(project);
+    renderStrategy(project);
+    renderCampaign(project);
+    renderApprovals(project);
+    renderAnalytics();
+  }
+
+  function renderOverview(project) {
+    const researchCount = (state.summary?.research || []).length;
+    const strategyCount = (state.summary?.strategies || []).length;
+    const campaignCount = (state.summary?.campaigns || []).length;
+    const evals = state.summary?.evaluations || [];
+    const evalMatch = evals.find((e) => matchesProject(e, project));
+
+    $("overviewKpis").innerHTML = [
+      ["Projects", (state.summary?.projects || []).length, `workspace: ${esc(state.workspace)}`],
+      ["Research Reports", researchCount, "Illustrative / local"],
+      ["Strategies", strategyCount, "Evidence-linked drafts"],
+      ["Campaign Packages", campaignCount, "ready_to_publish = false"],
+      ["Approval State", evalMatch?.approval_state || "NONE", evalMatch ? `risk: ${evalMatch.risk_level}` : "No evaluation"],
+    ]
+      .map(([k, v, s]) => `<div class="kpi-card"><div class="kpi-label">${esc(k)}</div><div class="kpi-value">${esc(v)}</div><div class="kpi-sub">${esc(s)}</div></div>`)
+      .join("");
+
+    if (!project) {
+      $("overviewBrief").innerHTML = "No projects found in this workspace. Run <code>python -m marketing_crew.demo_seed</code> to seed illustrative data.";
+      $("overviewActivity").textContent = "No activity recorded yet.";
+      return;
+    }
+
+    $("overviewBrief").innerHTML = `
+      <div class="meta-row">
+        <span class="badge badge-info">${esc(project.data_provenance || "workspace_record")}</span>
+        <span>Project ID: <code>${esc(project.project_id)}</code></span>
+        <span>Platforms: ${esc((project.platforms || []).join(", ") || "N/A")}</span>
+      </div>
+      <p><strong>${esc(project.brand_name)}</strong> — ${esc(project.brand_description)}</p>
+      <p class="muted"><strong>Audience:</strong> ${esc(project.target_audience)} · <strong>Objective:</strong> ${esc(project.marketing_objective)}</p>
+    `;
+
+    const events = [];
+    evals.forEach((e) => {
+      (e.audit_events || e.review_history || []).forEach((ev) => events.push({ eval_id: e.evaluation_id, ...ev }));
+    });
+    if (!events.length) {
+      $("overviewActivity").textContent = "No human review transitions recorded yet in this workspace.";
+    } else {
+      $("overviewActivity").innerHTML = events
+        .slice(-5)
+        .reverse()
+        .map((ev) => `<div style="margin-bottom:6px"><code>${esc(ev.timestamp || "")}</code> <strong>${esc(ev.actor || ev.reviewer || "system")}</strong> → <code>${esc(ev.new_status || ev.decision || ev.event_type)}</code> ${esc(ev.reason || "")}</div>`)
+        .join("");
+    }
+  }
+
+  function renderResearch(project) {
+    const item = (state.summary?.research || []).find((r) => matchesProject(r, project));
+    if (!item) {
+      $("researchStatusBadge").textContent = "NOT AVAILABLE";
+      $("researchSummary").textContent = "No research record found for this project in the current workspace.";
+      $("evidenceTableWrap").innerHTML = "";
+      $("researchConflicts").textContent = "None recorded.";
+      return;
+    }
+    $("researchStatusBadge").textContent = item.approved_by_human ? "APPROVED" : "ILLUSTRATIVE · NEEDS VERIFICATION";
+    $("researchSummary").innerHTML = `
+      <div class="meta-row">
+        <span>ID: <code>${esc(item.research_id)}</code></span>
+        <span>Provenance: <code>${esc(item.data_provenance || "workspace_record")}</code></span>
+        <span>Partial: <code>${esc(item.is_partial)}</code></span>
+        <span>Conflicts: <code>${esc((item.conflicting_evidence || []).length)}</code></span>
+      </div>
+      <p>${esc(item.market_overview || "No overview provided.")}</p>
+    `;
+
+    const evs = item.evidence_registry || [];
+    $("evidenceTableWrap").innerHTML = evs.length
+      ? `<table><thead><tr><th>ID</th><th>Classification</th><th>Claim</th><th>Source</th></tr></thead><tbody>${evs
+          .map(
+            (ev) => `<tr><td><code>${esc(ev.claim_id)}</code></td><td><span class="badge badge-info">${esc(ev.classification || "unknown")}</span></td><td>${esc(ev.claim_text)}</td><td>${esc(ev.source_title)}<br><small class="muted">${esc(ev.source_ref)}</small></td></tr>`
+          )
+          .join("")}</tbody></table>`
+      : "<p class='muted'>No evidence records stored.</p>";
+
+    const conflicts = item.conflicting_evidence || [];
+    const lims = item.source_limitations || [];
+    let html = conflicts.length
+      ? conflicts.map((c) => `<div><strong>Conflict:</strong> ${esc(c.reason || JSON.stringify(c))}</div>`).join("")
+      : "<div class='muted'>No conflicting evidence flagged.</div>";
+    if (lims.length) {
+      html += `<ul style="margin:8px 0 0; padding-left:18px;">${lims.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
+    }
+    $("researchConflicts").innerHTML = html;
+  }
+
+  function renderStrategy(project) {
+    const item = (state.summary?.strategies || []).find((s) => matchesProject(s, project));
+    if (!item) {
+      $("strategyStatusBadge").textContent = "NOT AVAILABLE";
+      $("strategyMeta").innerHTML = "";
+      $("strategyBody").textContent = "No strategy record found for this project.";
+      return;
+    }
+    $("strategyStatusBadge").textContent = item.approved_by_human ? "APPROVED" : "DRAFT — UNAPPROVED";
+    const cited = item.evidence_ids_cited || [];
+    $("strategyMeta").innerHTML = `
+      <span>ID: <code>${esc(item.strategy_id)}</code></span>
+      <span>Research: <code>${esc(item.research_id || "none")}</code></span>
+      <span>Evidence Cited: ${cited.length ? cited.map((e) => `<code>${esc(e)}</code>`).join(", ") : "none"}</span>
+      <span>Illustrative: <code>${esc(item.is_illustrative)}</code></span>
+    `;
+    $("strategyBody").textContent = item.strategy_md || "Strategy Markdown body is empty.";
+  }
+
+  function renderCampaign(project) {
+    const item = (state.summary?.campaigns || []).find((c) => matchesProject(c, project));
+    if (!item) {
+      $("campaignStatusBadge").textContent = "NOT AVAILABLE";
+      $("campaignOverview").textContent = "No campaign package found for this project.";
+      $("budgetChart").innerHTML = "";
+      $("campaignCalendar").textContent = "No content calendar available.";
+      $("campaignVariants").innerHTML = "";
+      return;
+    }
+    $("campaignStatusBadge").textContent = item.ready_to_publish ? "READY" : "DRAFT — NOT READY TO PUBLISH";
+    $("campaignOverview").innerHTML = `
+      <div class="meta-row">
+        <span>ID: <code>${esc(item.package_id)}</code></span>
+        <span>Channels: ${esc((item.channels || []).join(", "))}</span>
+        <span>Governance: <code>${esc(item.governance_status || "unknown")}</code></span>
+        <span>Ready to Publish: <code>${esc(item.ready_to_publish)}</code></span>
+      </div>
+      <p class="muted">No external ad accounts or social publishing integrations are connected.</p>
+    `;
+
+    const split = item.budget_allocation?.even_split || {};
+    const vals = Object.values(split).map((n) => Number(n) || 0);
+    const maxVal = Math.max(...vals, 1);
+    $("budgetChart").innerHTML = Object.entries(split).length
+      ? Object.entries(split)
+          .map(
+            ([ch, amt]) => `<div class="bar-row"><span>${esc(ch)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt / maxVal) * 100)}%"></div></div><span>₹${esc(amt)}</span></div>`
+          )
+          .join("")
+      : "<span class='muted'>No simulated budget split present.</span>";
+
+    $("campaignCalendar").textContent = item.instagram_calendar_md || "No calendar markdown stored.";
+
+    const variants = item.creative_variants || {};
+    $("campaignVariants").innerHTML = Object.entries(variants).length
+      ? Object.entries(variants)
+          .map(
+            ([ch, v]) => `<div class="sub-card"><strong>${esc(ch)}</strong><p class="muted" style="margin:6px 0 0;">${esc(typeof v === "string" ? v : JSON.stringify(v, null, 2))}</p></div>`
+          )
+          .join("")
+      : "<span class='muted'>No channel variants stored.</span>";
+  }
+
+  function renderApprovals(project) {
+    const item = (state.summary?.evaluations || []).find((e) => matchesProject(e, project));
+    const btn = $("submitTransitionBtn");
+    if (!item) {
+      $("approvalStateBadge").textContent = "NO EVALUATION";
+      $("approvalSummary").textContent = "No governance evaluation found for this project.";
+      $("auditHistoryWrap").innerHTML = "";
+      btn.disabled = true;
+      return;
+    }
+    btn.disabled = false;
+    $("approvalStateBadge").textContent = item.approval_state || "UNKNOWN";
+    const failed = item.failed_gates || [];
+    $("approvalSummary").innerHTML = `
+      <div class="meta-row">
+        <span>Evaluation ID: <code>${esc(item.evaluation_id)}</code></span>
+        <span>Risk: <code>${esc(item.risk_level)}</code></span>
+        <span>Approval Eligible: <code>${esc(item.approval_eligible)}</code></span>
+      </div>
+      ${failed.length ? `<div style="margin-top:8px;"><strong>Failed Gates:</strong><ul>${failed.map((g) => `<li>${esc(g)}</li>`).join("")}</ul></div>` : "<div class='muted'>No failed gates reported.</div>"}
+    `;
+
+    const history = (item.audit_events && item.audit_events.length) ? item.audit_events : (item.review_history || []);
+    $("auditHistoryWrap").innerHTML = history.length
+      ? `<table><thead><tr><th>Timestamp</th><th>Actor</th><th>Status</th><th>Reason</th></tr></thead><tbody>${history
+          .map((h) => `<tr><td><code>${esc(h.timestamp || h.reviewed_at || "")}</code></td><td>${esc(h.actor || h.reviewer || "")}</td><td><code>${esc(h.new_status || h.decision || h.event_type || "")}</code></td><td>${esc(h.reason || "")}</td></tr>`)
+          .join("")}</tbody></table>`
+      : "<p class='muted'>No human review transitions recorded yet.</p>";
+  }
+
+  function renderAnalytics() {
+    const data = state.analytics;
+    if (!data) {
+      $("analyticsKpis").innerHTML = "";
+      $("analyticsIssues").textContent = "No analytics imported yet. Load the P1 sample CSV or upload your own.";
+      $("analyticsTableWrap").innerHTML = "";
+      return;
+    }
+    const rows = data.rows || [];
+    const sum = (k) => rows.reduce((acc, r) => acc + (Number(r[k]) || 0), 0);
+    const spend = sum("spend");
+    const rev = sum("revenue");
+    const clicks = sum("clicks");
+    const impr = sum("impressions");
+    const roas = spend > 0 ? (rev / spend).toFixed(2) + "x" : "N/A";
+    const ctr = impr > 0 ? ((clicks / impr) * 100).toFixed(2) + "%" : "N/A";
+
+    $("analyticsKpis").innerHTML = [
+      ["Rows", rows.length, "SAMPLE / SIMULATED"],
+      ["Spend", `₹${spend.toLocaleString("en-IN")}`, "INR"],
+      ["Revenue", `₹${rev.toLocaleString("en-IN")}`, "INR"],
+      ["Blended CTR", ctr, "clicks / impressions"],
+      ["Blended ROAS", roas, "revenue / spend"],
+    ]
+      .map(([k, v, s]) => `<div class="kpi-card"><div class="kpi-label">${esc(k)}</div><div class="kpi-value">${esc(v)}</div><div class="kpi-sub">${esc(s)}</div></div>`)
+      .join("");
+
+    const issues = data.issues || [];
+    $("analyticsIssues").innerHTML = issues.length
+      ? `<ul>${issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`
+      : "<span class='badge badge-ok'>No data-quality issues detected</span>";
+
+    $("analyticsTableWrap").innerHTML = rows.length
+      ? `<table><thead><tr><th>Date</th><th>Platform</th><th>Campaign</th><th>Spend</th><th>Clicks</th><th>Conv.</th><th>ROAS</th></tr></thead><tbody>${rows
+          .map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.platform)}</td><td>${esc(r.campaign)}</td><td>₹${esc(r.spend)}</td><td>${esc(r.clicks)}</td><td>${esc(r.conversions)}</td><td>${esc(r.roas ?? "N/A")}</td></tr>`)
+          .join("")}</tbody></table>`
+      : "";
+  }
+
+  async function loadHealthAndWorkspace() {
+    showBanner("Loading workspace data…", "info");
+    try {
+      const health = await apiFetch("/health");
+      $("apiKeyGroup").hidden = !health.auth_enabled;
+      $("authNote").textContent = health.auth_enabled
+        ? "API_KEY auth enabled (header sent in session)."
+        : "Local dev mode: API_KEY auth disabled.";
+
+      state.workspace = ($("workspaceInput").value || "demo").trim();
+      state.summary = await apiFetch("/v1/workspace/summary");
+
+      const sel = $("projectSelect");
+      const projects = state.summary.projects || [];
+      if (!projects.length) {
+        sel.innerHTML = '<option value="">No projects in workspace</option>';
+        state.activeProjectId = "";
+      } else {
+        sel.innerHTML = projects
+          .map((p) => `<option value="${esc(p.project_id)}">${esc(p.brand_name)} (${esc(p.project_id)})</option>`)
+          .join("");
+        if (!projects.some((p) => p.project_id === state.activeProjectId)) {
+          state.activeProjectId = projects[0].project_id;
+        }
+        sel.value = state.activeProjectId;
+      }
+      renderAll();
+      showBanner("", "info");
+    } catch (err) {
+      showBanner(`Error loading workspace: ${err.message}`, "error");
+    }
+  }
+
+  function switchSection(name) {
+    state.activeSection = name;
+    $("pageTitle").textContent = titles[name] || name;
+    document.querySelectorAll(".nav-item").forEach((b) => {
+      const active = b.dataset.section === name;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    document.querySelectorAll(".panel").forEach((p) => {
+      const active = p.dataset.section === name;
+      p.classList.toggle("active", active);
+      p.hidden = !active;
+    });
+    $("sidebar").classList.remove("open");
+    $("mobileToggle").setAttribute("aria-expanded", "false");
+  }
+
+  // Event wiring
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchSection(btn.dataset.section));
+  });
+
+  $("mobileToggle").addEventListener("click", () => {
+    const open = $("sidebar").classList.toggle("open");
+    $("mobileToggle").setAttribute("aria-expanded", String(open));
+  });
+
+  $("projectSelect").addEventListener("change", (e) => {
+    state.activeProjectId = e.target.value;
+    renderAll();
+  });
+
+  $("refreshBtn").addEventListener("click", loadHealthAndWorkspace);
+
+  $("transitionForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const project = getActiveProject();
+    const item = (state.summary?.evaluations || []).find((ev) => matchesProject(ev, project));
+    if (!item) return;
+
+    const actor = $("actorInput").value.trim();
+    const new_status = $("statusSelect").value;
+    const reason = $("reasonInput").value.trim();
+
+    $("confirmText").textContent = `Transition evaluation ${item.evaluation_id} to ${new_status} as "${actor}"?`;
+    const dialog = $("confirmDialog");
+    dialog.showModal();
+    const choice = await new Promise((resolve) => {
+      dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true });
+    });
+    if (choice !== "confirm") return;
+
+    try {
+      await apiFetch(`/v1/evaluations/${encodeURIComponent(item.evaluation_id)}/transition`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actor, new_status, reason }),
+      });
+      showBanner(`Transitioned ${item.evaluation_id} to ${new_status}.`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Transition rejected: ${err.message}`, "error");
+    }
+  });
+
+  $("loadSampleCsvBtn").addEventListener("click", async () => {
+    try {
+      const csv = await apiFetch("/v1/demo/sample-csv");
+      $("csvTextArea").value = csv;
+      showBanner("Loaded P1 sample CSV fixture. Click 'Import & Analyze CSV' to process.", "info");
+    } catch (err) {
+      showBanner(`Failed to load sample CSV: ${err.message}`, "error");
+    }
+  });
+
+  $("csvFileInput").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    $("csvTextArea").value = await file.text();
+  });
+
+  $("importCsvBtn").addEventListener("click", async () => {
+    const csv_text = $("csvTextArea").value.trim();
+    if (!csv_text) {
+      showBanner("Provide CSV text first.", "error");
+      return;
+    }
+    try {
+      const res = await apiFetch("/v1/analytics/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv_text, source_name: "local_demo_ui" }),
+      });
+      state.analytics = res.analytics;
+      renderAnalytics();
+      showBanner(`Imported ${res.analytics.rows.length} rows via /v1/analytics/import (not persisted).`, "success");
+    } catch (err) {
+      showBanner(`Analytics import failed: ${err.message}`, "error");
+    }
+  });
+
+  $("previewReportBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) {
+      showBanner("Select a project first.", "error");
+      return;
+    }
+    try {
+      const md = await apiFetch(`/v1/export/${encodeURIComponent(project.project_id)}`);
+      $("reportPreview").textContent = md;
+      showBanner(`Loaded combined report for ${project.project_id}.`, "success");
+    } catch (err) {
+      showBanner(`Export failed: ${err.message}`, "error");
+    }
+  });
+
+  $("downloadReportBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) {
+      showBanner("Select a project first.", "error");
+      return;
+    }
+    try {
+      const md = await apiFetch(`/v1/export/${encodeURIComponent(project.project_id)}`);
+      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project.project_id}-report.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showBanner(`Download failed: ${err.message}`, "error");
+    }
+  });
+
+  // Theme toggle (matches RankPulse data-theme="light" / default dark)
+  function syncThemeButton() {
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    $("themeToggleBtn").textContent = isLight ? "Theme: Light" : "Theme: Dark";
+  }
+  try {
+    if (localStorage.getItem("amc_theme") === "light") {
+      document.documentElement.setAttribute("data-theme", "light");
+    }
+  } catch (_) {}
+  syncThemeButton();
+  $("themeToggleBtn").addEventListener("click", () => {
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    if (isLight) {
+      document.documentElement.removeAttribute("data-theme");
+      try { localStorage.setItem("amc_theme", "dark"); } catch (_) {}
+    } else {
+      document.documentElement.setAttribute("data-theme", "light");
+      try { localStorage.setItem("amc_theme", "light"); } catch (_) {}
+    }
+    syncThemeButton();
+  });
+
+  loadHealthAndWorkspace();
+})();

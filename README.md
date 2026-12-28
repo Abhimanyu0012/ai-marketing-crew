@@ -1,56 +1,215 @@
 # AI Marketing Crew
+### Evidence-Backed Marketing Automation Platform
 
-A configurable, evaluable two-agent **CrewAI** marketing workflow powered by **Groq** (`groq/openai/gpt-oss-120b`). Given a validated JSON brand brief, it runs a sequential strategy-to-calendar pipeline, checks factual claims against verified brand data, and produces an 8-dimension quality evaluation report.
+An AI-powered marketing workflow that transforms brand briefs into research-backed strategies, campaign content, and performance insights, with human approval gates and auditable reporting.
 
-> **Important:** Generated strategies, calendars, and evaluation reports are **unapproved drafts** for portfolio demonstration and human review. This project does **not** connect to live social media publishing APIs or claim live campaign performance.
+> **Important positioning**
+> - Supports **offline / mocked demo data** (no API keys required for the local demo).
+> - Generates **human-reviewed drafts** — not publish-ready campaigns.
+> - Does **not** automatically publish campaigns to social or ad platforms.
+> - Simulated analytics are **not** actual client performance.
+> - Live AI provider execution (`crewai run`) requires valid credentials (`GROQ_API_KEY`).
 
----
-
-## Architecture
-
-1. **Configurable Brand Brief (`briefs/*.json` + `src/marketing_crew/brief.py`)**
-   - Validates required fields (`brand_name`, `brand_description`, `product_category`, `target_audience`, `marketing_objective`, `brand_voice`, `content_pillars`, `platforms`, `campaign_duration`) and optional `verified_info`.
-2. **Sequential Two-Agent Crew (`crew.jsonc` + `agents/*.jsonc`)**
-   - **Agent 1 — Senior Digital Marketing Strategist (`senior_digital_marketing_strat.jsonc`):** Produces a 7-section strategy (`Audience Personas`, `Pain Points`, `Brand Positioning`, `Content Pillars`, `Funnel Strategy`, `Weekly Objectives`, `Suggested KPIs`).
-   - **Agent 2 — Social Media Content Creator (`instagram_content_creator_for_.jsonc`):** Receives Agent 1's strategy output as `context` and generates a 7-day calendar with 9 structured columns, realistic platform CTAs, and `[VERIFY ...]` placeholders wherever pricing, offers, specs, or stock are unverified.
-3. **Factual-Claim Validator & 8-Dimension Evaluator (`src/marketing_crew/validator.py`, `src/marketing_crew/evaluator.py`)**
-   - Checks 7-day structure, required fields, duplicate hooks/captions, and unverified prices, promo codes, stock scarcity, deadlines, testimonials, guarantees, or deprecated CTAs (`Swipe Up`).
-   - Scores 8 dimensions (`Brand relevance`, `Audience relevance`, `Content variety`, `Funnel coverage`, `CTA quality`, `Factual accuracy`, `Repetition`, `Platform suitability`) into an inspectable markdown/JSON report.
+**Status:** Private local demo — active development.
 
 ---
 
-## Setup & Environment Variables
+## Core Capabilities
 
-1. Clone this repository and ensure Python `3.10–3.13` and CrewAI are installed.
-2. Create a `.env` file (never commit `.env` or API keys):
-   ```env
-   MODEL=groq/openai/gpt-oss-120b
-   GROQ_API_KEY=your_groq_api_key_here
-   ```
-3. Run the CrewAI workflow:
-   ```bash
-   crewai install
-   crewai run
-   ```
-4. Run the deterministic evaluation & automated tests (no API credits needed; uses mocked LLM responses in tests):
-   ```bash
-   python -m unittest discover -s tests -v
-   ```
+- **Market intelligence & evidence-backed research:** Evidence ingestion, deduplication, source traceability, conflict detection, and explicit `observed_fact` / `estimate` / `interpretation` / `hypothesis` classifications.
+- **AI-assisted marketing strategy:** Structured, evidence-linked strategies with human-approval gating (`require_approved_research`).
+- **Multi-channel campaign & content generation:** Sequential CrewAI workflow (Strategist → Content Creator) plus multi-channel campaign packages with simulated budget splits.
+- **Human-in-the-loop governance & approvals:** Configurable quality gates, factual-claim checks, `[VERIFY ...]` placeholder tracking, state-machine enforcement (`PENDING_REVIEW`, `REVISION_REQUIRED`, `REJECTED`, `APPROVED`), and auditable history.
+- **Campaign analytics & optimization recommendations:** Deterministic CSV/JSON KPI math (`CTR`, `CPC`, `CPM`, `CPA`, `CVR`, `ROAS`, `CPL`, `AOV`, `Frequency`) with data-quality flags.
+- **Exportable marketing reports:** Read-only combined Markdown export (`GET /v1/export/{project_id}`) with secret redaction and honest missing-section markers.
 
 ---
 
-## Sample Evidence & Outputs (MotoGear Draft)
+## Seven Local Dashboard Sections (`/demo`)
 
-- **Sample Input Brief:** [`briefs/motogear.json`](briefs/motogear.json)
-- **Generated Strategy Draft:** [`examples/motogear_strategy.md`](examples/motogear_strategy.md)
-- **Cleaned 7-Day Calendar Draft:** [`content_calendar.md`](content_calendar.md)
-- **Evaluation Report:** [`examples/motogear_evaluation_report.md`](examples/motogear_evaluation_report.md)
+The private local dashboard (`src/marketing_crew/static/`) is built with zero-build-step HTML, CSS, and vanilla JavaScript served directly by the Starlette application:
+
+1. **Overview** — Workspace/project selector, summary KPIs, active brief, and recent governance activity.
+2. **Research** — Evidence registry, source references, classifications, conflicts, limitations, and `ILLUSTRATIVE · NEEDS VERIFICATION` labels.
+3. **Strategy** — Draft status, research reference, cited evidence IDs, and Markdown strategy output.
+4. **Campaign Studio** — Campaign overview, 7-day content calendar, channel-specific variants, and simulated budget allocation bar chart.
+5. **Approvals** — Evaluation status, failed quality gates, confirmation modal, live `POST /v1/evaluations/{eval_id}/transition` actions, and audit history.
+6. **Analytics** — Load P1 sample CSV (`GET /v1/demo/sample-csv`) or upload a local CSV through `POST /v1/analytics/import` with KPI cards and data-quality warnings (labelled `SAMPLE / SIMULATED — NOT PERSISTED`).
+7. **Reports** — Live Markdown preview and `.md` download via `GET /v1/export/{project_id}` (`ILLUSTRATIVE DRAFT — NOT PUBLISHED`).
+
+---
+
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    UI["Local Demo Dashboard (/demo)"] --> API["Starlette ASGI API (18 routes)"]
+    CLI["CrewAI CLI (crewai run)"] --> CORE["Core Modules (Phases 1–6)"]
+    SEED["Demo Seeder (demo_seed.py)"] --> REPO["LocalJsonRepository (outputs/workspaces/)"]
+    API --> AUTH["API Key Auth & Workspace Guard"]
+    AUTH --> CORE
+    CORE --> P2["Phase 2: Market Intelligence"]
+    CORE --> P3["Phase 3: Strategist"]
+    CORE --> P4["Phase 4: Governance"]
+    CORE --> P5["Phase 5: Analytics"]
+    CORE --> P6["Phase 6: Campaign Studio"]
+    CORE --> REPO
+    API --> EXPORT["GET /v1/export/{project_id}"]
+```
+
+---
+
+## Technology Stack
+
+- **Language & packaging:** Python `3.10–3.13`, `hatchling` (`src/` layout)
+- **AI workflow:** CrewAI, LiteLLM (Groq provider)
+- **Schemas & validation:** Pydantic v2
+- **API & server:** Starlette, Uvicorn (`[project.optional-dependencies] api`)
+- **Local UI:** Static HTML, CSS, vanilla JavaScript (dark theme, zero Node.js build step)
+- **Storage:** Atomic workspace-isolated local JSON (`LocalJsonRepository`)
+- **Containers & CI:** Dockerfile, Docker Compose (`v2.24+`), GitHub Actions
+
+---
+
+## Local Installation & Startup
+
+```powershell
+# 1. Install package with API dependencies
+python -m pip install -e ".[api]"
+
+# 2. Seed the local demo workspace (idempotent, offline, zero API keys needed)
+python -m marketing_crew.demo_seed
+
+# 3. Start the private local server bound to 127.0.0.1 only
+python -m uvicorn marketing_crew.api:create_starlette_app --factory --host 127.0.0.1 --port 8000
+```
+
+Open **`http://127.0.0.1:8000/demo`** in your browser.
+
+**Shutdown:** Press `Ctrl+C` in the terminal running Uvicorn.
+
+### Legacy CrewAI CLI (requires `GROQ_API_KEY`)
+
+Copy `.env.example` to `.env`, set `GROQ_API_KEY`, and run:
+
+```powershell
+crewai install
+crewai run
+```
+
+---
+
+## Demo Workspace Seeding
+
+Running `python -m marketing_crew.demo_seed` creates **6 illustrative records** in workspace `demo` using deterministic IDs (`DEMO_IDS`):
+
+- `projects/proj_motogear_demo` (`briefs/motogear.json`)
+- `projects/proj_nyra_skin_demo` (`briefs/nyra_skincare.json`)
+- `research/res_nyra_demo` (`examples/nyra_skincare_research_fixture.json`)
+- `strategies/strat_nyra_demo` (generated offline via `build_intelligence_strategy`)
+- `evaluations/eval_motogear_demo` (evaluated via Phase 4 governance — unapproved)
+- `campaigns/camp_motogear_demo` (illustrative package — `ready_to_publish=False`)
+
+Repeated runs skip existing records without duplicating or overwriting user edits.
+
+---
+
+## API Authentication & Local Privacy
+
+- **Default local mode:** Leaving `API_KEY` empty permits unauthenticated **local-development** mode only (reported explicitly by `GET /health` as `auth_enabled: false`). Keep the server bound to `127.0.0.1`.
+- **Authenticated mode:** When `API_KEY` is set in the environment, all `/v1/*` routes enforce constant-time (`hmac.compare_digest`) validation via `Authorization: Bearer <key>` or `X-API-Key: <key>`, returning `401` on missing/invalid credentials. The `/demo` UI reveals a session-only API key field when `/health` reports `auth_enabled: true`.
+- **Workspace isolation:** Every workspace-scoped route validates `X-Workspace-Id` against `^[a-zA-Z0-9_-]{1,64}$` and isolates data under `outputs/workspaces/<workspace_id>/`.
+- **Secret redaction:** `ApiError`, run logs, and exported reports pass through `redact_secrets()`. Never commit `.env` or API keys.
+
+---
+
+## Analytics Import & Sample-Data Limitations
+
+- Sample fixture: [`examples/sample_campaign_analytics.csv`](examples/sample_campaign_analytics.csv) — **8 simulated INR rows** prefixed with `[SAMPLE]` across Meta and Google Ads.
+- `LocalJsonRepository.ALLOWED_COLLECTIONS` contains `{"projects", "research", "strategies", "campaigns", "evaluations", "runs"}` and **excludes `"analytics"`**.
+- As a result, sample analytics are **validated at seed time** and **imported on demand** through `POST /v1/analytics/import`. They are **not persisted** in `LocalJsonRepository`.
+
+---
+
+## Approval & Governance Workflow
+
+- Drafts enter governance evaluation (`PENDING_REVIEW`) with explicit quality gates and factual-completeness scoring.
+- High content-quality scores **never** override failed mandatory factual or evidence gates.
+- Attempting to transition a draft with failed gates directly to `APPROVED` is rejected by the backend (`400`).
+- Valid transitions (`REVISION_REQUIRED`, `REJECTED`, `APPROVED` when eligible) record actor, status, reason, and timestamp in `audit_events`.
+- No external social/ad platform publishing exists.
+
+---
+
+## Report Export
+
+- Endpoint: `GET /v1/export/{project_id}` (requires `X-Workspace-Id` and auth when `API_KEY` is set).
+- Returns a downloadable Markdown file (`text/markdown; charset=utf-8`, `Content-Disposition: attachment; filename="<project_id>-report.md"`).
+- Always includes `> **ILLUSTRATIVE DRAFT — NOT PUBLISHED**`.
+- Includes available project, research, strategy, campaign, and governance records; marks missing sections honestly (`Not available in this workspace for this project.`) and notes that analytics are not persisted in the repository.
+- Redacts secrets via `redact_secrets()` across the entire output.
+
+---
+
+## Backup & Recovery
+
+1. **Stop the server** (`Ctrl+C`) so no atomic writes are in flight.
+2. **Back up** the local workspace directory:
+   ```powershell
+   Copy-Item -Recurse -Force outputs\workspaces outputs\workspaces_backup
+   ```
+3. **Restore** while the server is stopped by replacing `outputs\workspaces` with your backup directory, then restart Uvicorn.
+
+Do **not** commit `outputs/` to Git.
+
+---
+
+## Testing & Verification
+
+```powershell
+# Byte-compile check
+python -m compileall -q src tests
+
+# Full offline unit & integration test suite (no API keys required)
+python -m unittest discover -s tests -v
+```
+
+| Verification Check | Status | Notes |
+|---|---|---|
+| Byte-compilation (`compileall`) | `VERIFIED` | Exit `0` across `src` and `tests` |
+| Committed tests on GitHub Actions (`0ca3d16`) | `VERIFIED` | `69/69` passing on `ubuntu-latest` (Python 3.12) |
+| Local test suite on `feat/local-demo-ui` | `VERIFIED` | `90/90` passing (includes P1/P2/P3 tests + untracked `tests/test_platform_phases.py`) |
+| Live `/demo` server & API probes | `VERIFIED` | Bound to `127.0.0.1:8000`; blocked `APPROVED` transition verified (`400`) |
+| Docker image build & Compose config | `NOT TESTED` | Docker CLI not installed locally |
+| Live Groq API / `crewai run` | `NOT TESTED` | No local `.env` / `GROQ_API_KEY` |
+
+---
+
+## Current Limitations
+
+- **Private local demo only:** Not deployed to the cloud and not hardened for public multi-tenant production.
+- **Persistence:** Local JSON files (`LocalJsonRepository`), not PostgreSQL.
+- **Analytics persistence:** `analytics` is not a repository collection; imported CSVs live in session memory only.
+- **FastAPI wrapper:** The optional `create_app()` FastAPI wrapper exposes the original Phase 7 routes only — it does **not** expose the newer Starlette `/demo`, `/v1/workspace/summary`, `/v1/demo/sample-csv`, or `/v1/export/{project_id}` routes.
+- **Security hardening:** No rate limiting, CORS policy, or request body size limits yet; `src/marketing_crew/security.py` helpers are standalone and not yet wired into outbound HTTP fetchers.
+- **No external ad/social publishing** or live Meta/Google OAuth integrations.
+
+---
+
+## Future Roadmap
+
+- Persistent PostgreSQL repository (`WorkspaceRepository` via SQLAlchemy + Alembic).
+- Persistent analytics records and trend/anomaly views in the dashboard.
+- Production hardening: mandatory `API_KEY` when `APP_ENV=production`, rate limiting, CORS policy, request-size limits, and wiring `security.py` into outbound HTTP fetchers.
+- Live Docker build/Compose verification and CI parity for `feat/local-demo-ui`.
+- Optional React/Next.js frontend and real platform connectors (with human-in-the-loop approval preserved).
+
+---
+
+## Sample Evidence & Fixtures
+
+- **Sample Input Briefs:** [`briefs/motogear.json`](briefs/motogear.json), [`briefs/nyra_skincare.json`](briefs/nyra_skincare.json)
+- **Sample Analytics Fixture:** [`examples/sample_campaign_analytics.csv`](examples/sample_campaign_analytics.csv) *(simulated)*
+- **Illustrative Strategy & Calendar Drafts:** [`examples/motogear_strategy.md`](examples/motogear_strategy.md), [`content_calendar.md`](content_calendar.md)
+- **Evaluation & Research Fixtures:** [`examples/motogear_evaluation_report.md`](examples/motogear_evaluation_report.md), [`examples/nyra_skincare_research_fixture.json`](examples/nyra_skincare_research_fixture.json), [`examples/nyra_skincare_research_report.md`](examples/nyra_skincare_research_report.md)
 - **Captured Execution Log:** [`examples/execution_log.txt`](examples/execution_log.txt)
-
----
-
-## Known Limitations
-
-- Requires a valid `GROQ_API_KEY` for live `crewai run` execution; automated tests mock LLM responses to avoid API credit usage.
-- Generated calendars are drafts requiring human verification of `[VERIFY PRICE]`, `[VERIFY OFFER]`, `[VERIFY SPECS]`, and `[VERIFY CTA LINK]` placeholders before publishing.
-- No direct Instagram/Meta publishing or live analytics API integration is implemented.

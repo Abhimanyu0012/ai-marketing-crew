@@ -20,7 +20,7 @@ Copy `.env.example` to `.env` (never commit `.env`):
 - `Dockerfile`: `python:3.12-slim`, installs `marketing_crew`, runs as non-root `appuser`, exposes port `8000`, `HEALTHCHECK` probes `/health`, runs `uvicorn marketing_crew.api:create_starlette_app --factory --host 0.0.0.0 --port 8000`.
 - `docker-compose.yml`: local dev setup only (not full production orchestration), binds `127.0.0.1:8000:8000`, optional `.env` (`required: false` — requires **Docker Compose v2.24 or later**), volume `./outputs:/app/outputs`, `restart: unless-stopped`.
 
-> **Dependency note:** `starlette` and `uvicorn` are currently installed as **transitive** dependencies (via `crewai → mcp`), not declared as direct dependencies in `pyproject.toml`. This works with the current dependency resolution, but should be declared explicitly in an approved optional `[project.optional-dependencies] api` extra in a future update.
+> **Dependency note:** `starlette>=0.38.0` and `uvicorn>=0.30.0` are declared explicitly under `[project.optional-dependencies] api` in `pyproject.toml` (added in `87b705a`), and installed via `pip install -e ".[api]"` in both `.github/workflows/ci.yml` and `Dockerfile` (`0ca3d16`).
 
 ```bash
 docker build -t ai-marketing-crew .
@@ -46,5 +46,5 @@ docker compose up --build
 | Security helper unit tests (mocked DNS) | `VERIFIED` | `tests/test_phase8_security.py` |
 | Docker image build & Compose config | `NOT TESTED` | Docker CLI not installed in this environment |
 | Live Groq API / `crewai run` | `NOT TESTED` | `.env` / `GROQ_API_KEY` not configured locally |
-| GitHub Actions CI run | `NOT TESTED` | Requires push to GitHub |
+| GitHub Actions CI run | `VERIFIED` | Run `52354307055` on commit `0ca3d16` passed (`69/69` committed tests) |
 | PostgreSQL / React frontend / Rate limiting | `NOT IMPLEMENTED` | Future roadmap items |

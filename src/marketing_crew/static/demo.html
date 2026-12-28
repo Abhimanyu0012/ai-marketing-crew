@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Marketing Crew — Local Demo Dashboard</title>
+  <link rel="stylesheet" href="/demo/demo.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">AMC</div>
+        <div>
+          <div class="brand-name">AI Marketing Crew</div>
+          <div class="brand-sub">Local Demo · Private</div>
+        </div>
+      </div>
+
+      <nav class="nav" role="tablist" aria-label="Dashboard sections">
+        <button class="nav-item active" role="tab" aria-selected="true" data-section="overview">Overview</button>
+        <button class="nav-item" role="tab" aria-selected="false" data-section="research">Research</button>
+        <button class="nav-item" role="tab" aria-selected="false" data-section="strategy">Strategy</button>
+        <button class="nav-item" role="tab" aria-selected="false" data-section="campaign">Campaign Studio</button>
+        <button class="nav-item" role="tab" aria-selected="false" data-section="approvals">Approvals</button>
+        <button class="nav-item" role="tab" aria-selected="false" data-section="analytics">Analytics</button>
+        <button class="nav-item" role="tab" aria-selected="false" data-section="reports">Reports</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="control-group">
+          <label for="workspaceInput">Workspace</label>
+          <input id="workspaceInput" type="text" value="demo" placeholder="demo" autocomplete="off" />
+        </div>
+        <div class="control-group" id="apiKeyGroup" hidden>
+          <label for="apiKeyInput">API Key (session only)</label>
+          <input id="apiKeyInput" type="password" placeholder="Enter API_KEY" autocomplete="off" />
+        </div>
+        <button class="btn btn-secondary btn-full" id="refreshBtn" type="button">Refresh Workspace</button>
+        <button class="btn btn-secondary btn-full" id="themeToggleBtn" type="button">Theme: Dark</button>
+        <p class="auth-note" id="authNote">Checking API status…</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="mobile-toggle" id="mobileToggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
+        <div class="topbar-title">
+          <h1 id="pageTitle">Overview</h1>
+          <span class="badge badge-warn">ILLUSTRATIVE DEMO — NOT PUBLISHED</span>
+        </div>
+        <div class="topbar-actions">
+          <label class="sr-only" for="projectSelect">Active project</label>
+          <select id="projectSelect" aria-label="Select project">
+            <option value="">Loading projects…</option>
+          </select>
+        </div>
+      </header>
+
+      <div class="status-banner" id="statusBanner" role="status" aria-live="polite" hidden></div>
+
+      <!-- 1. Overview -->
+      <section class="panel active" id="sec-overview" data-section="overview">
+        <div class="kpi-grid" id="overviewKpis"></div>
+        <div class="card">
+          <h2>Active Project Brief</h2>
+          <div id="overviewBrief" class="content-block muted">Select or seed a project to view details.</div>
+        </div>
+        <div class="card">
+          <h2>Recent Governance & Workflow Activity</h2>
+          <div id="overviewActivity" class="content-block muted">No activity recorded yet.</div>
+        </div>
+      </section>
+
+      <!-- 2. Research -->
+      <section class="panel" id="sec-research" data-section="research" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Market Research & Evidence Registry</h2>
+            <span class="badge badge-info" id="researchStatusBadge">NEEDS VERIFICATION</span>
+          </div>
+          <div id="researchSummary" class="content-block muted">No research record found for this project in the current workspace.</div>
+        </div>
+        <div class="card">
+          <h3>Evidence Records</h3>
+          <div class="table-wrap" id="evidenceTableWrap"></div>
+        </div>
+        <div class="card">
+          <h3>Conflicting Evidence & Source Limitations</h3>
+          <div id="researchConflicts" class="content-block muted">None recorded.</div>
+        </div>
+      </section>
+
+      <!-- 3. Strategy -->
+      <section class="panel" id="sec-strategy" data-section="strategy" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Marketing Strategy</h2>
+            <span class="badge badge-warn" id="strategyStatusBadge">DRAFT — UNAPPROVED</span>
+          </div>
+          <div id="strategyMeta" class="meta-row"></div>
+          <pre id="strategyBody" class="markdown-view">No strategy record found for this project.</pre>
+        </div>
+      </section>
+
+      <!-- 4. Campaign Studio -->
+      <section class="panel" id="sec-campaign" data-section="campaign" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Campaign Overview</h2>
+            <span class="badge badge-warn" id="campaignStatusBadge">DRAFT — NOT READY TO PUBLISH</span>
+          </div>
+          <div id="campaignOverview" class="content-block muted">No campaign package found for this project.</div>
+        </div>
+        <div class="card">
+          <h3>Simulated Budget Allocation</h3>
+          <p class="hint">Simulated split only — not live ad spend or platform commitments.</p>
+          <div id="budgetChart" class="bar-list"></div>
+        </div>
+        <div class="card">
+          <h3>7-Day Content Calendar</h3>
+          <pre id="campaignCalendar" class="markdown-view">No content calendar available.</pre>
+        </div>
+        <div class="card">
+          <h3>Channel-Specific Variants</h3>
+          <div id="campaignVariants" class="card-grid"></div>
+        </div>
+      </section>
+
+      <!-- 5. Approvals -->
+      <section class="panel" id="sec-approvals" data-section="approvals" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Governance Evaluation</h2>
+            <span class="badge badge-warn" id="approvalStateBadge">NO EVALUATION</span>
+          </div>
+          <div id="approvalSummary" class="content-block muted">No governance evaluation found for this project.</div>
+        </div>
+
+        <div class="card">
+          <h3>Submit Review Decision</h3>
+          <p class="hint">Transitions are enforced by the Phase 4 governance API. Invalid transitions are rejected by the backend.</p>
+          <form id="transitionForm" class="form-grid">
+            <div class="control-group">
+              <label for="actorInput">Reviewer Name / Actor</label>
+              <input id="actorInput" type="text" required placeholder="e.g. Abhimanyu" />
+            </div>
+            <div class="control-group">
+              <label for="statusSelect">Target Status</label>
+              <select id="statusSelect" required>
+                <option value="PENDING_REVIEW">PENDING_REVIEW</option>
+                <option value="REVISION_REQUIRED">REVISION_REQUIRED</option>
+                <option value="REJECTED">REJECTED</option>
+                <option value="APPROVED">APPROVED</option>
+              </select>
+            </div>
+            <div class="control-group full-span">
+              <label for="reasonInput">Reason / Notes</label>
+              <textarea id="reasonInput" rows="2" placeholder="Explain the review decision (required for rejections & revisions)"></textarea>
+            </div>
+            <div class="full-span action-row">
+              <button class="btn btn-primary" type="submit" id="submitTransitionBtn">Submit Transition</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3>Approval & Audit History</h3>
+          <div class="table-wrap" id="auditHistoryWrap"></div>
+        </div>
+      </section>
+
+      <!-- 6. Analytics -->
+      <section class="panel" id="sec-analytics" data-section="analytics" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Campaign Analytics Import</h2>
+            <span class="badge badge-info">SAMPLE / SIMULATED — NOT PERSISTED</span>
+          </div>
+          <p class="hint">Data is parsed via <code>POST /v1/analytics/import</code>. <code>LocalJsonRepository</code> does not persist analytics records.</p>
+          <div class="action-row">
+            <button class="btn btn-primary" type="button" id="loadSampleCsvBtn">Load Sample CSV (P1 Fixture)</button>
+            <label class="btn btn-secondary file-label" for="csvFileInput">Upload CSV File</label>
+            <input id="csvFileInput" type="file" accept=".csv,text/csv" class="sr-only" />
+          </div>
+          <div class="control-group" style="margin-top: 12px;">
+            <label for="csvTextArea">CSV Payload</label>
+            <textarea id="csvTextArea" rows="5" placeholder="Paste CSV rows here or load the P1 sample fixture…"></textarea>
+          </div>
+          <div class="action-row" style="margin-top: 10px;">
+            <button class="btn btn-secondary" type="button" id="importCsvBtn">Import & Analyze CSV</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="analyticsKpis"></div>
+        <div class="card">
+          <h3>Data-Quality Warnings</h3>
+          <div id="analyticsIssues" class="content-block muted">No analytics imported yet.</div>
+        </div>
+        <div class="card">
+          <h3>Imported Rows</h3>
+          <div class="table-wrap" id="analyticsTableWrap"></div>
+        </div>
+      </section>
+
+      <!-- 7. Reports -->
+      <section class="panel" id="sec-reports" data-section="reports" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h2>Combined Project Report Export</h2>
+            <span class="badge badge-warn">ILLUSTRATIVE DRAFT — NOT PUBLISHED</span>
+          </div>
+          <p class="hint">Downloads a read-only Markdown bundle directly from <code>GET /v1/export/{project_id}</code> with secret redaction and honest missing-section markers.</p>
+          <div class="action-row">
+            <button class="btn btn-primary" type="button" id="previewReportBtn">Preview Report</button>
+            <button class="btn btn-secondary" type="button" id="downloadReportBtn">Download Markdown (.md)</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Report Preview</h3>
+          <pre id="reportPreview" class="markdown-view">Click "Preview Report" to fetch the live combined report for the active project.</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Confirmation modal for governance transitions -->
+  <dialog id="confirmDialog" class="dialog">
+    <form method="dialog">
+      <h3>Confirm Governance Transition</h3>
+      <p id="confirmText"></p>
+      <div class="action-row" style="justify-content: flex-end; margin-top: 16px;">
+        <button class="btn btn-secondary" value="cancel">Cancel</button>
+        <button class="btn btn-primary" value="confirm" id="confirmProceedBtn">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/demo/demo.js" defer></script>
+</body>
+</html>

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -337,12 +338,198 @@ class PlatformBackendService:
             raise ApiError(400, str(exc)) from exc
         return {"workspace_id": workspace_id, "run": rec["data"]}
 
+    def workspace_summary(self, workspace_id: str) -> dict[str, Any]:
+        """Return a read-only workspace snapshot for the local /demo dashboard."""
+        def _safe_list(name: str) -> list[dict[str, Any]]:
+            try:
+                return [r["data"] for r in self.repository.list_records(workspace_id, name)]
+            except (RepositoryError, CorruptedRecordError) as exc:
+                raise ApiError(400, f"Failed to read collection '{name}': {exc}") from exc
+
+        return {
+            "workspace_id": workspace_id,
+            "projects": _safe_list("projects"),
+            "research": _safe_list("research"),
+            "strategies": _safe_list("strategies"),
+            "campaigns": _safe_list("campaigns"),
+            "evaluations": _safe_list("evaluations"),
+        }
+
+    def export_project_markdown(self, workspace_id: str, project_id: str) -> tuple[str, str]:
+        """Build a read-only, downloadable Markdown report for a project in a workspace.
+
+        Returns ``(filename, markdown_content)``. Never fabricates missing sections,
+        never modifies repository state, and always redacts secrets.
+        """
+        try:
+            pid = validate_identifier(project_id, label="project_id")
+        except RepositoryError as exc:
+            raise ApiError(400, str(exc)) from exc
+
+        try:
+            project_rec = self.repository.get(workspace_id, "projects", pid)
+        except RecordNotFoundError as exc:
+            raise ApiError(404, str(exc)) from exc
+        except (RepositoryError, CorruptedRecordError) as exc:
+            raise ApiError(400, str(exc)) from exc
+
+        project = project_rec["data"]
+        brand_key = str(project.get("brand_name") or "").strip().lower()
+
+        def _load_collection(name: str) -> list[dict[str, Any]]:
+            try:
+                return [r["data"] for r in self.repository.list_records(workspace_id, name)]
+            except (RepositoryError, CorruptedRecordError) as exc:
+                raise ApiError(400, f"Failed to read collection '{name}': {exc}") from exc
+
+        def _matches(item: dict[str, Any]) -> bool:
+            if item.get("project_id") == pid:
+                return True
+            item_brand = str(item.get("brand_name") or "").strip().lower()
+            return bool(brand_key and item_brand and item_brand == brand_key)
+
+        research_items = [r for r in _load_collection("research") if _matches(r)]
+        matched_research_ids = {str(r.get("research_id")) for r in research_items if r.get("research_id")}
+        strategy_items = [
+            s for s in _load_collection("strategies")
+            if _matches(s) or (s.get("research_id") and str(s.get("research_id")) in matched_research_ids)
+        ]
+        campaign_items = [c for c in _load_collection("campaigns") if _matches(c)]
+        eval_items = [e for e in _load_collection("evaluations") if _matches(e)]
+
+        lines: list[str] = [
+            f"# {project.get('brand_name', pid)} — Combined Project Report",
+            "",
+            "> **ILLUSTRATIVE DRAFT — NOT PUBLISHED**",
+            "> Generated read-only from stored workspace records. Missing sections are not fabricated.",
+            "",
+            "## 1. Project Overview",
+            f"- **Workspace:** `{workspace_id}`",
+            f"- **Project ID:** `{pid}`",
+            f"- **Brand:** {project.get('brand_name', 'N/A')}",
+            f"- **Category:** {project.get('product_category', 'N/A')}",
+            f"- **Target Audience:** {project.get('target_audience', 'N/A')}",
+            f"- **Objective:** {project.get('marketing_objective', 'N/A')}",
+            f"- **Brand Voice:** {project.get('brand_voice', 'N/A')}",
+            f"- **Platforms:** {', '.join(project.get('platforms') or []) or 'N/A'}",
+            f"- **Duration:** {project.get('campaign_duration', 'N/A')}",
+            f"- **Data Provenance:** `{project.get('data_provenance', 'workspace_record')}`",
+            "",
+            "## 2. Market Research & Evidence",
+        ]
+
+        if not research_items:
+            lines.append("_Not available in this workspace for this project._")
+        else:
+            for r in research_items:
+                lines.extend([
+                    f"### Research `{r.get('research_id', 'unknown')}`",
+                    f"- **Provenance:** `{r.get('data_provenance', 'workspace_record')}`",
+                    f"- **Approved by Human:** `{r.get('approved_by_human', False)}`",
+                    f"- **Partial Report:** `{r.get('is_partial', False)}`",
+                    f"- **Conflicts Detected:** `{len(r.get('conflicting_evidence') or [])}`",
+                ])
+                evidence = r.get("evidence_registry") or []
+                if evidence:
+                    lines.append("- **Evidence References:**")
+                    for ev in evidence:
+                        lines.append(
+                            f"  - `{ev.get('claim_id', 'n/a')}` [{ev.get('classification', 'unknown')}] — "
+                            f"{ev.get('source_title', 'Untitled')} ({ev.get('source_ref', 'no source')})"
+                        )
+                limitations = r.get("source_limitations") or []
+                if limitations:
+                    lines.append("- **Source Limitations:**")
+                    for lim in limitations:
+                        lines.append(f"  - {lim}")
+                lines.append("")
+
+        lines.extend(["", "## 3. Marketing Strategy"])
+        if not strategy_items:
+            lines.append("_Not available in this workspace for this project._")
+        else:
+            for s in strategy_items:
+                cited = s.get("evidence_ids_cited") or []
+                lines.extend([
+                    f"### Strategy `{s.get('strategy_id', 'unknown')}`",
+                    f"- **Provenance:** `{s.get('data_provenance', 'workspace_record')}`",
+                    f"- **Illustrative:** `{s.get('is_illustrative', False)}`",
+                    f"- **Approved by Human:** `{s.get('approved_by_human', False)}`",
+                    f"- **Research Reference:** `{s.get('research_id', 'none')}`",
+                    f"- **Evidence IDs Cited:** {', '.join(f'`{e}`' for e in cited) or 'none'}",
+                ])
+                if s.get("strategy_md"):
+                    lines.extend(["", str(s["strategy_md"]).strip()])
+                lines.append("")
+
+        lines.extend(["", "## 4. Campaign & Content Package"])
+        if not campaign_items:
+            lines.append("_Not available in this workspace for this project._")
+        else:
+            for c in campaign_items:
+                budget = c.get("budget_allocation") or {}
+                lines.extend([
+                    f"### Campaign `{c.get('package_id', 'unknown')}`",
+                    f"- **Provenance:** `{c.get('data_provenance', 'workspace_record')}`",
+                    f"- **Illustrative:** `{c.get('is_illustrative', False)}`",
+                    f"- **Ready to Publish:** `{c.get('ready_to_publish', False)}`",
+                    f"- **Governance Status:** `{c.get('governance_status', 'unknown')}`",
+                    f"- **Channels:** {', '.join(c.get('channels') or []) or 'N/A'}",
+                    f"- **Budget Allocation Simulated:** `{budget.get('is_simulation', True)}`",
+                ])
+                if c.get("instagram_calendar_md"):
+                    lines.extend(["", str(c["instagram_calendar_md"]).strip()])
+                lines.append("")
+
+        lines.extend(["", "## 5. Governance Evaluation & Approval History"])
+        if not eval_items:
+            lines.append("_Not available in this workspace for this project._")
+        else:
+            for e in eval_items:
+                lines.extend([
+                    f"### Evaluation `{e.get('evaluation_id', 'unknown')}`",
+                    f"- **Provenance:** `{e.get('data_provenance', 'workspace_record')}`",
+                    f"- **Approval State:** `{e.get('approval_state', 'unknown')}`",
+                    f"- **Governance Status:** `{e.get('governance_status', 'unknown')}`",
+                    f"- **Approval Eligible:** `{e.get('approval_eligible', False)}`",
+                    f"- **Risk Level:** `{e.get('risk_level', 'unknown')}`",
+                ])
+                failed = e.get("failed_gates") or []
+                if failed:
+                    lines.append(f"- **Failed Gates:** {', '.join(f'`{g}`' for g in failed)}")
+                history = e.get("review_history") or []
+                audit_events = e.get("audit_events") or []
+                combined_history = history if history else audit_events
+                if combined_history:
+                    lines.append("- **Review History:**")
+                    for h in combined_history:
+                        actor = h.get("reviewer") or h.get("actor") or "unknown"
+                        decision = h.get("decision") or h.get("new_status") or h.get("event_type") or "unknown"
+                        reason = h.get("reason") or ""
+                        ts = h.get("timestamp") or h.get("reviewed_at") or ""
+                        lines.append(f"  - `{ts}` **{actor}** → `{decision}` — {reason}")
+                else:
+                    lines.append("- **Review History:** _No human review decisions recorded._")
+                lines.append("")
+
+        lines.extend([
+            "",
+            "## 6. Analytics",
+            "_No retrievable analytics records are stored in the repository "
+            "(LocalJsonRepository.ALLOWED_COLLECTIONS excludes 'analytics'). "
+            "Sample/simulated analytics can be imported on demand via `POST /v1/analytics/import`._",
+            "",
+        ])
+
+        markdown = redact_secrets("\n".join(lines).strip() + "\n")
+        return f"{pid}-report.md", markdown
+
 
 def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
     """Create a live ASGI Starlette app (uses already-installed starlette)."""
     from starlette.applications import Starlette
     from starlette.requests import Request
-    from starlette.responses import JSONResponse
+    from starlette.responses import JSONResponse, Response
     from starlette.routing import Route
 
     svc = service or PlatformBackendService()
@@ -367,9 +554,55 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
 
         return _endpoint
 
+    async def _export_endpoint(req: Request) -> Response:
+        try:
+            svc.authenticate(req.headers.get("authorization"), req.headers.get("x-api-key"))
+            ws = svc.check_workspace(req.headers.get("x-workspace-id"))
+            filename, md = svc.export_project_markdown(ws, req.path_params["project_id"])
+            return Response(
+                content=md,
+                media_type="text/markdown; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+        except ApiError as exc:
+            return JSONResponse({"error": exc.message}, status_code=exc.status_code)
+        except Exception as exc:
+            return JSONResponse({"error": redact_secrets(str(exc))}, status_code=500)
+
+    async def _static_file(filename: str, media_type: str) -> Response:
+        static_dir = Path(__file__).resolve().parent / "static"
+        target = (static_dir / filename).resolve()
+        if static_dir not in target.parents or not target.is_file():
+            return JSONResponse({"error": "Static asset not found."}, status_code=404)
+        return Response(content=target.read_text(encoding="utf-8"), media_type=media_type)
+
+    async def _demo_html(req: Request) -> Response:
+        return await _static_file("demo.html", "text/html; charset=utf-8")
+
+    async def _demo_css(req: Request) -> Response:
+        return await _static_file("demo.css", "text/css; charset=utf-8")
+
+    async def _demo_js(req: Request) -> Response:
+        return await _static_file("demo.js", "application/javascript; charset=utf-8")
+
+    async def _sample_csv_endpoint(req: Request) -> Response:
+        try:
+            svc.authenticate(req.headers.get("authorization"), req.headers.get("x-api-key"))
+        except ApiError as exc:
+            return JSONResponse({"error": exc.message}, status_code=exc.status_code)
+        csv_path = Path(__file__).resolve().parents[2] / "examples" / "sample_campaign_analytics.csv"
+        if not csv_path.is_file():
+            return JSONResponse({"error": "Sample CSV fixture not found."}, status_code=404)
+        return Response(content=csv_path.read_text(encoding="utf-8"), media_type="text/csv; charset=utf-8")
+
     routes = [
         Route("/health", _ep(lambda ws, _, req: svc.health(), auth=False), methods=["GET"]),
         Route("/ready", _ep(lambda ws, _, req: svc.readiness(), auth=False), methods=["GET"]),
+        Route("/demo", _demo_html, methods=["GET"]),
+        Route("/demo/demo.css", _demo_css, methods=["GET"]),
+        Route("/demo/demo.js", _demo_js, methods=["GET"]),
+        Route("/v1/workspace/summary", _ep(lambda ws, _, req: svc.workspace_summary(ws)), methods=["GET"]),
+        Route("/v1/demo/sample-csv", _sample_csv_endpoint, methods=["GET"]),
         Route("/v1/projects", _ep(lambda ws, body, req: svc.create_project(ws, ProjectCreateRequest(**body))), methods=["POST"]),
         Route("/v1/projects", _ep(lambda ws, _, req: svc.list_projects(ws)), methods=["GET"]),
         Route("/v1/research", _ep(lambda ws, body, req: svc.run_research(ws, ResearchRequest(**body))), methods=["POST"]),
@@ -380,6 +613,7 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
         Route("/v1/evaluations", _ep(lambda ws, body, req: svc.run_evaluation(ws, EvaluateRequest(**body))), methods=["POST"]),
         Route("/v1/evaluations/{eval_id}/transition", _ep(lambda ws, body, req: svc.transition_evaluation(ws, req.path_params["eval_id"], TransitionRequest(**body))), methods=["POST"]),
         Route("/v1/runs/{run_id}", _ep(lambda ws, _, req: svc.get_run(ws, req.path_params["run_id"])), methods=["GET"]),
+        Route("/v1/export/{project_id}", _export_endpoint, methods=["GET"]),
     ]
     return Starlette(debug=False, routes=routes)
 
