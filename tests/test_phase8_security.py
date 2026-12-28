@@ -113,7 +113,7 @@ class Phase8SecurityAndConfigTests(unittest.TestCase):
         self.assertIn("healthcheck:", compose)
 
         ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("pip install -e .", ci)
+        self.assertIn('pip install -e ".[api]"', ci)
         self.assertIn("compileall", ci)
         self.assertIn("unittest discover", ci)
 
