@@ -135,6 +135,28 @@ def load_brief(path: str | Path, *, apply_defaults: bool = False) -> dict[str, A
     return validate_brief(raw, apply_defaults=apply_defaults)
 
 
+from .schemas import BrandBriefModel, VerifiedInfoModel, stable_id
+
+
+def to_brief_model(brief: dict[str, Any]) -> BrandBriefModel:
+    """Convert a validated brief dict into a typed Pydantic BrandBriefModel with stable project_id."""
+    validated = validate_brief(brief)
+    pid = str(validated.get("project_id") or stable_id("proj", validated["brand_name"].lower()))
+    return BrandBriefModel(
+        project_id=pid,
+        brand_name=validated["brand_name"],
+        brand_description=validated["brand_description"],
+        product_category=validated["product_category"],
+        target_audience=validated["target_audience"],
+        marketing_objective=validated["marketing_objective"],
+        brand_voice=validated["brand_voice"],
+        content_pillars=validated["content_pillars"],
+        platforms=validated["platforms"],
+        campaign_duration=validated["campaign_duration"],
+        verified_info=VerifiedInfoModel(**validated["verified_info"]),
+    )
+
+
 def to_crew_inputs(brief: dict[str, Any]) -> dict[str, str]:
     """Convert a validated brief into flat string placeholders for CrewAI tasks."""
     validated = validate_brief(brief)
