@@ -8,6 +8,7 @@
 </head>
 <body>
   <div class="app-shell">
+    <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
     <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">AMC</div>
@@ -63,7 +64,10 @@
       <section class="panel active" id="sec-overview" data-section="overview">
         <div class="kpi-grid" id="overviewKpis"></div>
         <div class="card">
-          <h2>Active Project Brief</h2>
+          <div class="card-head">
+            <h2>Active Project Brief</h2>
+            <div class="pill-row" id="projectSectionPills" aria-label="Project section availability"></div>
+          </div>
           <div id="overviewBrief" class="content-block muted">Select or seed a project to view details.</div>
         </div>
         <div class="card">
@@ -99,7 +103,7 @@
             <span class="badge badge-warn" id="strategyStatusBadge">DRAFT — UNAPPROVED</span>
           </div>
           <div id="strategyMeta" class="meta-row"></div>
-          <pre id="strategyBody" class="markdown-view">No strategy record found for this project.</pre>
+          <div id="strategyBody" class="rich-md muted">No strategy record found for this project.</div>
         </div>
       </section>
 
@@ -119,7 +123,7 @@
         </div>
         <div class="card">
           <h3>7-Day Content Calendar</h3>
-          <pre id="campaignCalendar" class="markdown-view">No content calendar available.</pre>
+          <div id="campaignCalendar" class="rich-md muted">No content calendar available.</div>
         </div>
         <div class="card">
           <h3>Channel-Specific Variants</h3>
@@ -179,7 +183,7 @@
           </div>
           <p class="hint">Data is parsed via <code>POST /v1/analytics/import</code>. <code>LocalJsonRepository</code> does not persist analytics records.</p>
           <div class="action-row">
-            <button class="btn btn-primary" type="button" id="loadSampleCsvBtn">Load Sample CSV (P1 Fixture)</button>
+            <button class="btn btn-primary" type="button" id="loadSampleCsvBtn">Load & Analyze Sample CSV</button>
             <label class="btn btn-secondary file-label" for="csvFileInput">Upload CSV File</label>
             <input id="csvFileInput" type="file" accept=".csv,text/csv" class="sr-only" />
           </div>
@@ -193,6 +197,10 @@
         </div>
 
         <div class="kpi-grid" id="analyticsKpis"></div>
+        <div class="card">
+          <h3>Spend by Platform (Simulated)</h3>
+          <div id="analyticsChannelChart" class="bar-list muted">Import analytics to view platform breakdown.</div>
+        </div>
         <div class="card">
           <h3>Data-Quality Warnings</h3>
           <div id="analyticsIssues" class="content-block muted">No analytics imported yet.</div>
@@ -218,7 +226,7 @@
         </div>
         <div class="card">
           <h3>Report Preview</h3>
-          <pre id="reportPreview" class="markdown-view">Click "Preview Report" to fetch the live combined report for the active project.</pre>
+          <div id="reportPreview" class="rich-md muted">Click "Preview Report" to fetch the live combined report for the active project.</div>
         </div>
       </section>
     </main>

@@ -29,6 +29,77 @@
       .replace(/"/g, "&quot;");
   }
 
+  function formatTs(raw) {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    return d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  }
+
+  function inlineMd(s) {
+    return esc(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/_([^_]+)_/g, "<em>$1</em>");
+  }
+
+  function renderMarkdown(md) {
+    if (!md) return "<p class='muted'>No content available.</p>";
+    const lines = String(md).replace(/\r\n/g, "\n").split("\n");
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i].trimEnd();
+      if (!line.trim()) { i++; continue; }
+      if (line.trim().startsWith("|") && i + 1 < lines.length && lines[i + 1].trim().startsWith("|")) {
+        const tableLines = [];
+        while (i < lines.length && lines[i].trim().startsWith("|")) {
+          tableLines.push(lines[i].trim());
+          i++;
+        }
+        const rows = tableLines
+          .filter((r) => !/^\|[\s\-:|]+\|$/.test(r))
+          .map((r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
+        if (rows.length) {
+          const head = `<thead><tr>${rows[0].map((c) => `<th>${inlineMd(c)}</th>`).join("")}</tr></thead>`;
+          const body = `<tbody>${rows.slice(1).map((r) => `<tr>${r.map((c) => `<td>${inlineMd(c)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+          out.push(`<div class="table-wrap"><table>${head}${body}</table></div>`);
+        }
+        continue;
+      }
+      if (line.startsWith("> ")) { out.push(`<blockquote>${inlineMd(line.slice(2))}</blockquote>`); i++; continue; }
+      if (line.startsWith("### ")) { out.push(`<h3>${inlineMd(line.slice(4))}</h3>`); i++; continue; }
+      if (line.startsWith("## ")) { out.push(`<h2>${inlineMd(line.slice(3))}</h2>`); i++; continue; }
+      if (line.startsWith("# ")) { out.push(`<h1>${inlineMd(line.slice(2))}</h1>`); i++; continue; }
+      if (/^\s*[-*]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          items.push(`<li>${inlineMd(lines[i].replace(/^\s*[-*]\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ul>${items.join("")}</ul>`);
+        continue;
+      }
+      out.push(`<p>${inlineMd(line)}</p>`);
+      i++;
+    }
+    return out.join("");
+  }
+
+  function renderVariantCard(ch, v) {
+    if (typeof v === "string") {
+      return `<div class="sub-card"><strong>${esc(ch)}</strong><p class="muted" style="margin:6px 0 0;">${inlineMd(v)}</p></div>`;
+    }
+    const rows = Object.entries(v || {})
+      .map(([k, val]) => {
+        const label = k.replace(/_/g, " ");
+        const txt = Array.isArray(val) ? val.join(", ") : (typeof val === "object" && val !== null ? Object.values(val).join(" · ") : String(val ?? ""));
+        return `<div class="variant-kv"><strong>${esc(label)}:</strong> ${inlineMd(txt)}</div>`;
+      })
+      .join("");
+    return `<div class="sub-card"><strong style="text-transform:capitalize;">${esc(ch)}</strong><div style="margin-top:6px;">${rows}</div></div>`;
+  }
+
   function showBanner(msg, type = "info") {
     const el = $("statusBanner");
     if (!msg) {
@@ -96,6 +167,24 @@
     const campaignCount = (state.summary?.campaigns || []).length;
     const evals = state.summary?.evaluations || [];
     const evalMatch = evals.find((e) => matchesProject(e, project));
+    const hasResearch = (state.summary?.research || []).some((r) => matchesProject(r, project));
+    const hasStrategy = (state.summary?.strategies || []).some((s) => matchesProject(s, project));
+    const hasCampaign = (state.summary?.campaigns || []).some((c) => matchesProject(c, project));
+    const hasEval = Boolean(evalMatch);
+
+    $("projectSectionPills").innerHTML = project
+      ? [
+          ["research", "Research", hasResearch],
+          ["strategy", "Strategy", hasStrategy],
+          ["campaign", "Campaign", hasCampaign],
+          ["approvals", "Approvals", hasEval],
+        ]
+          .map(([sec, lbl, ok]) => `<button type="button" class="section-pill ${ok ? "available" : ""}" data-jump="${sec}">${ok ? "✓" : "○"} ${esc(lbl)}</button>`)
+          .join("")
+      : "";
+    $("projectSectionPills").querySelectorAll("[data-jump]").forEach((b) => {
+      b.addEventListener("click", () => switchSection(b.dataset.jump));
+    });
 
     $("overviewKpis").innerHTML = [
       ["Projects", (state.summary?.projects || []).length, `workspace: ${esc(state.workspace)}`],
@@ -133,7 +222,7 @@
       $("overviewActivity").innerHTML = events
         .slice(-5)
         .reverse()
-        .map((ev) => `<div style="margin-bottom:6px"><code>${esc(ev.timestamp || "")}</code> <strong>${esc(ev.actor || ev.reviewer || "system")}</strong> → <code>${esc(ev.new_status || ev.decision || ev.event_type)}</code> ${esc(ev.reason || "")}</div>`)
+        .map((ev) => `<div style="margin-bottom:6px"><code>${esc(formatTs(ev.timestamp || ""))}</code> <strong>${esc(ev.actor || ev.reviewer || "system")}</strong> → <code>${esc(ev.new_status || ev.decision || ev.event_type)}</code> ${esc(ev.reason || "")}</div>`)
         .join("");
     }
   }
@@ -194,7 +283,7 @@
       <span>Evidence Cited: ${cited.length ? cited.map((e) => `<code>${esc(e)}</code>`).join(", ") : "none"}</span>
       <span>Illustrative: <code>${esc(item.is_illustrative)}</code></span>
     `;
-    $("strategyBody").textContent = item.strategy_md || "Strategy Markdown body is empty.";
+    $("strategyBody").innerHTML = renderMarkdown(item.strategy_md || "");
   }
 
   function renderCampaign(project) {
@@ -229,15 +318,11 @@
           .join("")
       : "<span class='muted'>No simulated budget split present.</span>";
 
-    $("campaignCalendar").textContent = item.instagram_calendar_md || "No calendar markdown stored.";
+    $("campaignCalendar").innerHTML = renderMarkdown(item.instagram_calendar_md || "");
 
     const variants = item.creative_variants || {};
     $("campaignVariants").innerHTML = Object.entries(variants).length
-      ? Object.entries(variants)
-          .map(
-            ([ch, v]) => `<div class="sub-card"><strong>${esc(ch)}</strong><p class="muted" style="margin:6px 0 0;">${esc(typeof v === "string" ? v : JSON.stringify(v, null, 2))}</p></div>`
-          )
-          .join("")
+      ? Object.entries(variants).map(([ch, v]) => renderVariantCard(ch, v)).join("")
       : "<span class='muted'>No channel variants stored.</span>";
   }
 
@@ -266,7 +351,7 @@
     const history = (item.audit_events && item.audit_events.length) ? item.audit_events : (item.review_history || []);
     $("auditHistoryWrap").innerHTML = history.length
       ? `<table><thead><tr><th>Timestamp</th><th>Actor</th><th>Status</th><th>Reason</th></tr></thead><tbody>${history
-          .map((h) => `<tr><td><code>${esc(h.timestamp || h.reviewed_at || "")}</code></td><td>${esc(h.actor || h.reviewer || "")}</td><td><code>${esc(h.new_status || h.decision || h.event_type || "")}</code></td><td>${esc(h.reason || "")}</td></tr>`)
+          .map((h) => `<tr><td><code>${esc(formatTs(h.timestamp || h.reviewed_at || ""))}</code></td><td>${esc(h.actor || h.reviewer || "")}</td><td><code>${esc(h.new_status || h.decision || h.event_type || "")}</code></td><td>${esc(h.reason || "")}</td></tr>`)
           .join("")}</tbody></table>`
       : "<p class='muted'>No human review transitions recorded yet.</p>";
   }
@@ -275,6 +360,7 @@
     const data = state.analytics;
     if (!data) {
       $("analyticsKpis").innerHTML = "";
+      $("analyticsChannelChart").innerHTML = "<span class='muted'>Import analytics to view platform breakdown.</span>";
       $("analyticsIssues").textContent = "No analytics imported yet. Load the P1 sample CSV or upload your own.";
       $("analyticsTableWrap").innerHTML = "";
       return;
@@ -296,6 +382,16 @@
       ["Blended ROAS", roas, "revenue / spend"],
     ]
       .map(([k, v, s]) => `<div class="kpi-card"><div class="kpi-label">${esc(k)}</div><div class="kpi-value">${esc(v)}</div><div class="kpi-sub">${esc(s)}</div></div>`)
+      .join("");
+
+    const byPlatform = {};
+    rows.forEach((r) => {
+      const k = r.platform || "Unknown";
+      byPlatform[k] = (byPlatform[k] || 0) + (Number(r.spend) || 0);
+    });
+    const maxPlat = Math.max(...Object.values(byPlatform), 1);
+    $("analyticsChannelChart").innerHTML = Object.entries(byPlatform)
+      .map(([p, amt]) => `<div class="bar-row"><span>${esc(p)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt / maxPlat) * 100)}%"></div></div><span>₹${esc(amt.toLocaleString("en-IN"))}</span></div>`)
       .join("");
 
     const issues = data.issues || [];
@@ -356,7 +452,12 @@
       p.classList.toggle("active", active);
       p.hidden = !active;
     });
+    closeDrawer();
+  }
+
+  function closeDrawer() {
     $("sidebar").classList.remove("open");
+    $("sidebarBackdrop").hidden = true;
     $("mobileToggle").setAttribute("aria-expanded", "false");
   }
 
@@ -367,7 +468,12 @@
 
   $("mobileToggle").addEventListener("click", () => {
     const open = $("sidebar").classList.toggle("open");
+    $("sidebarBackdrop").hidden = !open;
     $("mobileToggle").setAttribute("aria-expanded", String(open));
+  });
+  $("sidebarBackdrop").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeDrawer();
   });
 
   $("projectSelect").addEventListener("change", (e) => {
@@ -412,9 +518,16 @@
     try {
       const csv = await apiFetch("/v1/demo/sample-csv");
       $("csvTextArea").value = csv;
-      showBanner("Loaded P1 sample CSV fixture. Click 'Import & Analyze CSV' to process.", "info");
+      const res = await apiFetch("/v1/analytics/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv_text: csv, source_name: "p1_sample_fixture" }),
+      });
+      state.analytics = res.analytics;
+      renderAnalytics();
+      showBanner(`Loaded & analyzed ${res.analytics.rows.length} simulated rows (not persisted).`, "success");
     } catch (err) {
-      showBanner(`Failed to load sample CSV: ${err.message}`, "error");
+      showBanner(`Failed to load/analyze sample CSV: ${err.message}`, "error");
     }
   });
 
@@ -452,7 +565,7 @@
     }
     try {
       const md = await apiFetch(`/v1/export/${encodeURIComponent(project.project_id)}`);
-      $("reportPreview").textContent = md;
+      $("reportPreview").innerHTML = renderMarkdown(md);
       showBanner(`Loaded combined report for ${project.project_id}.`, "success");
     } catch (err) {
       showBanner(`Export failed: ${err.message}`, "error");
