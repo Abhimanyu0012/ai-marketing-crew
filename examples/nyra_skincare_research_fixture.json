@@ -1,0 +1,81 @@
+{
+  "_disclaimer": "ILLUSTRATIVE SYNTHETIC FIXTURE ONLY — Not verified real-world market research. Do not cite these observations as live market statistics.",
+  "documents": [
+    {
+      "claim_id": "ev_nyra_01",
+      "claim_text": "Illustrative sample note: First-time skincare buyers in Indian metro cities often search for simple 3-step fragrance-free routines for humid weather.",
+      "source_ref": "fixture://nyra/illustrative-buyer-notes",
+      "source_title": "[ILLUSTRATIVE DEMO] Beginner Buyer Notes",
+      "published_at": "2026-12-01",
+      "excerpt": "Synthetic input used strictly to demonstrate Market Intelligence Engine formatting.",
+      "classification": "hypothesis",
+      "limitations": "Synthetic illustrative fixture — requires real user interviews or Search Console data to verify."
+    },
+    {
+      "claim_id": "ev_nyra_02",
+      "claim_text": "Illustrative estimate: Fragrance-free moisturizer searches show steady interest among urban 18-30 buyers in 2026.",
+      "source_ref": "fixture://nyra/illustrative-search-estimate",
+      "source_title": "[ILLUSTRATIVE DEMO] Trend Estimate Note",
+      "published_at": "2026-12-10",
+      "excerpt": "Directional synthetic estimate for demo report rendering.",
+      "classification": "estimate",
+      "limitations": "Illustrative estimate — not pulled from a live keyword tool."
+    },
+    {
+      "claim_id": "ev_nyra_03",
+      "claim_text": "Illustrative competitor observation: ClinicCore India (fictional example) emphasizes high-strength actives aimed at experienced skincare users.",
+      "source_ref": "fixture://nyra/fictional-competitor-scan",
+      "source_title": "[ILLUSTRATIVE DEMO] Fictional Competitor Note",
+      "published_at": "2026-12-12",
+      "excerpt": "Fictional competitor example to illustrate competitor matrix traceability.",
+      "classification": "interpretation",
+      "limitations": "Fictional competitor entry for demonstration only."
+    }
+  ],
+  "competitors": [
+    {
+      "name": "ClinicCore India (Fictional)",
+      "positioning": "Clinical high-strength active serums for experienced users.",
+      "product_pricing_notes": "[VERIFY COMPETITOR PRICING]",
+      "messaging_themes": ["High-percentage actives", "Dermatology jargon"],
+      "content_themes": ["Ingredient percentage charts", "Before/after claims"],
+      "differentiation_opportunity": "Plain-language beginner routines without intimidating percentage wars.",
+      "evidence_ids": ["ev_nyra_03"]
+    },
+    {
+      "name": "GlowLeaf Naturals (Fictional)",
+      "positioning": "Botanical lifestyle skincare marketed around natural extracts.",
+      "product_pricing_notes": "[VERIFY COMPETITOR PRICING]",
+      "messaging_themes": ["Natural glow", "Self-care rituals"],
+      "content_themes": ["Aesthetic morning reels", "Lifestyle flat-lays"],
+      "differentiation_opportunity": "Transparent fragrance-free formulation notes tailored to humid commutes.",
+      "evidence_ids": []
+    }
+  ],
+  "audience_notes": [
+    {
+      "segment_name": "Metro First-Time Skincare Buyer (18-24, Illustrative)",
+      "persona_summary": "College students and early-career professionals confused by multi-step routines.",
+      "pain_points": [
+        "Overwhelmed by 7-step routines and conflicting ingredient advice.",
+        "Heavy creams feel sticky during humid metro commutes."
+      ],
+      "buying_motivations": ["Simple routine", "Fragrance-free comfort", "Clear usage instructions"],
+      "objections": ["Fear of breakouts from strong actives", "Skepticism of miracle claims"],
+      "journey_stage_notes": "Discovers via educational Reels; evaluates via beginner checklists.",
+      "purchase_triggers": ["Seasonal humidity shifts", "Simple starter kit explainer"],
+      "evidence_ids": ["ev_nyra_01"]
+    }
+  ],
+  "trends": [
+    {
+      "topic": "Simplified 3-Step Humidity-Friendly Routines",
+      "signal_type": "content_demand",
+      "description": "Growing illustrative interest in lightweight cleanser-moisturizer-SPF basics.",
+      "relevance": "high",
+      "freshness": "Illustrative Q4 2026 note",
+      "content_opportunity": "Create side-by-side AM/PM beginner checklists without jargon.",
+      "evidence_ids": ["ev_nyra_02"]
+    }
+  ]
+}
