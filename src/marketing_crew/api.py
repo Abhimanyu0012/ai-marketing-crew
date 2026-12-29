@@ -933,6 +933,7 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
         return Response(content=csv_path.read_text(encoding="utf-8"), media_type="text/csv; charset=utf-8")
 
     routes = [
+        Route("/", _demo_html, methods=["GET", "HEAD"]),
         Route("/health", _ep(lambda ws, _, req: svc.health(), auth=False, rate_limit=False), methods=["GET"]),
         Route("/ready", _ep(lambda ws, _, req: svc.readiness(), auth=False, rate_limit=False), methods=["GET"]),
         Route("/login", _login_html, methods=["GET"]),

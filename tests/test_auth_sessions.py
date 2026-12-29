@@ -57,6 +57,14 @@ class AuthSessionTests(unittest.TestCase):
             self.assertNotIn("master-api-key-999", login.text)
             self.assertNotIn("demo-pass-123", login.text)
 
+            # Homepage / reuses _demo_html (GET & HEAD never 404)
+            root_get = client.get("/", follow_redirects=False)
+            self.assertEqual(root_get.status_code, 302)
+            self.assertEqual(root_get.headers["location"], "/login")
+            root_head = client.head("/", follow_redirects=False)
+            self.assertEqual(root_head.status_code, 302)
+            self.assertEqual(root_head.headers["location"], "/login")
+
             # /health and /ready remain accessible without session
             self.assertEqual(client.get("/health").status_code, 200)
             self.assertEqual(client.get("/ready").status_code, 200)
@@ -96,6 +104,11 @@ class AuthSessionTests(unittest.TestCase):
 
             demo = client.get("/demo", cookies={SESSION_COOKIE_NAME: tok}, follow_redirects=False)
             self.assertEqual(demo.status_code, 200)
+
+            home = client.get("/", cookies={SESSION_COOKIE_NAME: tok}, follow_redirects=False)
+            self.assertEqual(home.status_code, 200)
+            self.assertIn("text/html", home.headers["content-type"])
+            self.assertIn("AI Marketing Crew", home.text)
 
             summary = client.get(
                 "/v1/workspace/summary",
