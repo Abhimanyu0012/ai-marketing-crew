@@ -36,23 +36,23 @@ class DemoSeedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             first = seed_demo_workspace(storage_dir=tmp, repo_root=REPO_ROOT)
             self.assertEqual(first["workspace_id"], DEMO_WORKSPACE_ID)
-            self.assertEqual(first["created_count"], 6)
+            self.assertEqual(first["created_count"], 10)
             self.assertEqual(first["skipped_count"], 0)
             self.assertEqual(first["analytics_preview"]["provenance"], "sample_simulated")
             self.assertEqual(first["analytics_preview"]["row_count"], 8)
             self.assertIsNone(first["analytics_preview"]["error"])
-            self.assertTrue(any("ALLOWED_COLLECTIONS" in item for item in first["limitations"]))
+            self.assertTrue(any("analytics" in item.lower() for item in first["limitations"]))
 
             second = seed_demo_workspace(storage_dir=tmp, repo_root=REPO_ROOT)
             self.assertEqual(second["created_count"], 0)
-            self.assertEqual(second["skipped_count"], 6)
+            self.assertEqual(second["skipped_count"], 10)
 
             repo = LocalJsonRepository(tmp)
             self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "projects")), 2)
-            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "research")), 1)
-            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "strategies")), 1)
-            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "evaluations")), 1)
-            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "campaigns")), 1)
+            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "research")), 2)
+            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "strategies")), 2)
+            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "evaluations")), 2)
+            self.assertEqual(len(repo.list_records(DEMO_WORKSPACE_ID, "campaigns")), 2)
 
     def test_existing_records_are_never_overwritten(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

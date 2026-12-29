@@ -84,8 +84,8 @@ jobs:
           # Verify non-root appuser can write to mounted volume
           docker exec amc-smoke python -c "import getpass, pathlib; u = getpass.getuser(); assert u == 'appuser', u; p = pathlib.Path('/app/outputs/.write_probe'); p.write_text('ok', encoding='utf-8'); assert p.read_text(encoding='utf-8') == 'ok'; p.unlink(); print('Volume write check OK as', u)"
 
-          # First seed: expect 6 created, 0 skipped, and verify all 6 via LocalJsonRepository
-          docker exec amc-smoke python -c "import json, subprocess; from marketing_crew.demo_seed import DEMO_IDS, DEMO_WORKSPACE_ID, seed_demo_workspace; from marketing_crew.repository import LocalJsonRepository; r1 = seed_demo_workspace(); assert r1['created_count'] == 6 and r1['skipped_count'] == 0, r1; repo = LocalJsonRepository('/app/outputs'); expected = [('projects', DEMO_IDS['motogear_project']), ('projects', DEMO_IDS['nyra_project']), ('research', DEMO_IDS['nyra_research']), ('strategies', DEMO_IDS['nyra_strategy']), ('evaluations', DEMO_IDS['motogear_evaluation']), ('campaigns', DEMO_IDS['motogear_campaign'])]; [repo.get(DEMO_WORKSPACE_ID, c, i) for c, i in expected]; r2 = seed_demo_workspace(); assert r2['created_count'] == 0 and r2['skipped_count'] == 6, r2; print('Seed run 1 created=6 skipped=0; run 2 created=0 skipped=6; all 6 records verified')"
+          # First seed: expect 10 created, 0 skipped, and verify all 10 via LocalJsonRepository
+          docker exec amc-smoke python -c "from marketing_crew.demo_seed import DEMO_IDS, DEMO_WORKSPACE_ID, seed_demo_workspace; from marketing_crew.repository import LocalJsonRepository; r1 = seed_demo_workspace(); assert r1['created_count'] == 10 and r1['skipped_count'] == 0, r1; repo = LocalJsonRepository('/app/outputs'); expected = [('projects', DEMO_IDS['motogear_project']), ('projects', DEMO_IDS['nyra_project']), ('research', DEMO_IDS['motogear_research']), ('research', DEMO_IDS['nyra_research']), ('strategies', DEMO_IDS['motogear_strategy']), ('strategies', DEMO_IDS['nyra_strategy']), ('evaluations', DEMO_IDS['motogear_evaluation']), ('evaluations', DEMO_IDS['nyra_evaluation']), ('campaigns', DEMO_IDS['motogear_campaign']), ('campaigns', DEMO_IDS['nyra_campaign'])]; [repo.get(DEMO_WORKSPACE_ID, c, i) for c, i in expected]; r2 = seed_demo_workspace(); assert r2['created_count'] == 0 and r2['skipped_count'] == 10, r2; print('Seed run 1 created=10 skipped=0; run 2 created=0 skipped=10; all 10 records verified')"
 
           # Login, verify Secure/HttpOnly/SameSite cookie + workspace lock + seeded summary,
           # then restart container and verify old session is invalidated while data persists.
@@ -130,10 +130,10 @@ jobs:
               assert code == 200, f"Summary failed: HTTP {code}"
               data = json.loads(raw)
               assert len(data["projects"]) == 2
-              assert len(data["research"]) == 1
-              assert len(data["strategies"]) == 1
-              assert len(data["campaigns"]) == 1
-              assert len(data["evaluations"]) == 1
+              assert len(data["research"]) == 2
+              assert len(data["strategies"]) == 2
+              assert len(data["campaigns"]) == 2
+              assert len(data["evaluations"]) == 2
 
           tok1 = login()
           print("Initial login OK (HttpOnly, SameSite=Lax, Secure verified)")

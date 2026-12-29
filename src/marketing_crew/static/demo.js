@@ -168,6 +168,13 @@
     return Boolean(b1 && b2 && b1 === b2);
   }
 
+  function resetReportPreview() {
+    const el = $("reportPreview");
+    if (el) {
+      el.innerHTML = '<p class="muted">Click "Preview Report" to load the combined Markdown report for the selected project.</p>';
+    }
+  }
+
   function renderAll() {
     const project = getActiveProject();
     renderOverview(project);
@@ -229,12 +236,13 @@
       <p class="muted"><strong>Audience:</strong> ${esc(project.target_audience)} · <strong>Objective:</strong> ${esc(project.marketing_objective)}</p>
     `;
 
+    const projectEvals = project ? evals.filter((e) => matchesProject(e, project)) : [];
     const events = [];
-    evals.forEach((e) => {
+    projectEvals.forEach((e) => {
       (e.audit_events || e.review_history || []).forEach((ev) => events.push({ eval_id: e.evaluation_id, ...ev }));
     });
     if (!events.length) {
-      $("overviewActivity").textContent = "No human review transitions recorded yet in this workspace.";
+      $("overviewActivity").textContent = "No human review transitions recorded yet for this project.";
     } else {
       $("overviewActivity").innerHTML = events
         .slice(-5)
@@ -444,6 +452,11 @@
 
       state.workspace = ($("workspaceInput").value || "demo").trim();
       state.summary = await apiFetch("/v1/workspace/summary");
+      if (state.summary && state.summary.analytics) {
+        state.analytics = state.summary.analytics;
+      } else {
+        state.analytics = null;
+      }
 
       const sel = $("projectSelect");
       const projects = state.summary.projects || [];
@@ -456,6 +469,7 @@
           .join("");
         if (!projects.some((p) => p.project_id === state.activeProjectId)) {
           state.activeProjectId = projects[0].project_id;
+          resetReportPreview();
         }
         sel.value = state.activeProjectId;
       }
@@ -505,6 +519,7 @@
 
   $("projectSelect").addEventListener("change", (e) => {
     state.activeProjectId = e.target.value;
+    resetReportPreview();
     renderAll();
   });
 
@@ -549,6 +564,150 @@
     }
   });
 
+  function projectBriefPayload(project) {
+    return {
+      project_id: project.project_id,
+      brand_name: project.brand_name,
+      brand_description: project.brand_description,
+      product_category: project.product_category,
+      target_audience: project.target_audience,
+      marketing_objective: project.marketing_objective,
+      brand_voice: project.brand_voice,
+      content_pillars: project.content_pillars || ["Education"],
+      platforms: project.platforms || ["Instagram"],
+      campaign_duration: project.campaign_duration || "7-day pilot sprint",
+      verified_info: project.verified_info || {},
+    };
+  }
+
+  $("createProjectForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const platforms = $("newPlatforms").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const content_pillars = $("newPillars").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const brief = {
+      brand_name: $("newBrandName").value.trim(),
+      brand_description: $("newBrandDesc").value.trim(),
+      product_category: $("newCategory").value.trim(),
+      target_audience: $("newAudience").value.trim(),
+      marketing_objective: $("newObjective").value.trim(),
+      brand_voice: $("newVoice").value.trim(),
+      platforms,
+      content_pillars,
+      campaign_duration: $("newDuration").value.trim(),
+    };
+    try {
+      const res = await apiFetch("/v1/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief }),
+      });
+      state.activeProjectId = res.project.project_id;
+      resetReportPreview();
+      $("createProjectForm").reset();
+      showBanner(`Created project ${res.project.brand_name} (${res.project.project_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Project creation failed: ${err.message}`, "error");
+    }
+  });
+
+  $("runResearchBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    try {
+      const res = await apiFetch("/v1/research", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: projectBriefPayload(project) }),
+      });
+      showBanner(`Research run completed (${res.report.research_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Research run failed: ${err.message}`, "error");
+    }
+  });
+
+  $("generateStrategyBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    try {
+      const res = await apiFetch("/v1/strategy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: projectBriefPayload(project) }),
+      });
+      showBanner(`Strategy generated (${res.strategy.strategy_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Strategy generation failed: ${err.message}`, "error");
+    }
+  });
+
+  $("createCampaignBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    const strat = (state.summary?.strategies || []).find((s) => matchesProject(s, project));
+    const resRec = (state.summary?.research || []).find((r) => matchesProject(r, project));
+    const evalRec = (state.summary?.evaluations || []).find((ev) => matchesProject(ev, project));
+    const strategy_md = strat?.strategy_md || `# Strategy Draft — ${project.brand_name}\n\n[VERIFY DETAILS]`;
+    const instagram_calendar_md = `# ${project.brand_name} 7-Day Content Calendar (Draft)\n\n- Day 1: Intro educational post [VERIFY SPECS]\n- Day 2: Audience problem-solution reel [VERIFY OFFER]\n`;
+    const supportedChannels = ["instagram", "facebook", "linkedin", "email", "blog", "ad_copy", "landing_page"];
+    const channels = (Array.isArray(project.platforms) ? project.platforms : [])
+      .map((p) => String(p || "").trim().toLowerCase())
+      .filter((p) => supportedChannels.includes(p));
+    if (!channels.length) {
+      showBanner(
+        `No supported Campaign Studio channels found for this project. Supported channels: ${supportedChannels.join(", ")}.`,
+        "error"
+      );
+      return;
+    }
+    try {
+      const res = await apiFetch("/v1/campaigns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brief: projectBriefPayload(project),
+          strategy_md,
+          instagram_calendar_md,
+          channels,
+          research_id: resRec?.research_id || null,
+          eval_id: evalRec?.evaluation_id || null,
+        }),
+      });
+      showBanner(`Campaign draft created (${res.campaign.package_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Campaign creation failed: ${err.message}`, "error");
+    }
+  });
+
+  $("runEvaluationBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    const strat = (state.summary?.strategies || []).find((s) => matchesProject(s, project));
+    const camp = (state.summary?.campaigns || []).find((c) => matchesProject(c, project));
+    const resRec = (state.summary?.research || []).find((r) => matchesProject(r, project));
+    const strategy_md = strat?.strategy_md || `# Strategy Draft — ${project.brand_name}\n\n[VERIFY DETAILS]`;
+    const calendar_md = camp?.instagram_calendar_md || `# ${project.brand_name} Draft Calendar\n\n[VERIFY DETAILS]`;
+    try {
+      const res = await apiFetch("/v1/evaluations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brief: projectBriefPayload(project),
+          strategy_md,
+          calendar_md,
+          research_id: resRec?.research_id || null,
+        }),
+      });
+      showBanner(`Evaluation created (${res.evaluation.evaluation_id}, risk=${res.evaluation.risk_level}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Evaluation failed: ${err.message}`, "error");
+    }
+  });
+
   $("loadSampleCsvBtn").addEventListener("click", async () => {
     try {
       const csv = await apiFetch("/v1/demo/sample-csv");
@@ -560,7 +719,7 @@
       });
       state.analytics = res.analytics;
       renderAnalytics();
-      showBanner(`Loaded & analyzed ${res.analytics.rows.length} simulated rows (not persisted).`, "success");
+      showBanner(`Loaded, analyzed & persisted ${res.analytics.rows.length} simulated rows.`, "success");
     } catch (err) {
       showBanner(`Failed to load/analyze sample CSV: ${err.message}`, "error");
     }
@@ -586,7 +745,7 @@
       });
       state.analytics = res.analytics;
       renderAnalytics();
-      showBanner(`Imported ${res.analytics.rows.length} rows via /v1/analytics/import (not persisted).`, "success");
+      showBanner(`Imported & persisted ${res.analytics.rows.length} rows via /v1/analytics/import.`, "success");
     } catch (err) {
       showBanner(`Analytics import failed: ${err.message}`, "error");
     }

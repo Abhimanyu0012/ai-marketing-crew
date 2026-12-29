@@ -144,9 +144,9 @@ class DeploymentReadinessTests(unittest.TestCase):
             repo.create("user_ws", "projects", "proj_user", {"brand_name": "Keep Me"})
             r1 = seed_demo_workspace(repository=repo, repo_root=REPO_ROOT)
             r2 = seed_demo_workspace(repository=repo, repo_root=REPO_ROOT)
-            self.assertEqual(r1["created_count"], 6)
+            self.assertEqual(r1["created_count"], 10)
             self.assertEqual(r2["created_count"], 0)
-            self.assertEqual(r2["skipped_count"], 6)
+            self.assertEqual(r2["skipped_count"], 10)
             self.assertEqual(repo.get("user_ws", "projects", "proj_user")["data"]["brand_name"], "Keep Me")
 
 

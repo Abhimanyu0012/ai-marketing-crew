@@ -389,6 +389,8 @@ class PlatformBackendService:
             )
             self.repository.upsert(workspace_id, "research", report.research_id, report.model_dump())
             serializable = {k: v for k, v in strategy.items() if k != "structured_strategy"}
+            serializable.setdefault("project_id", pid)
+            serializable.setdefault("brand_name", brief["brand_name"])
             self.repository.upsert(workspace_id, "strategies", strategy["strategy_id"], serializable)
             self._finish_run(workspace_id, run, result_ref=strategy["strategy_id"])
         except ValueError as exc:
@@ -429,6 +431,7 @@ class PlatformBackendService:
             )
         except ValueError as exc:
             raise ApiError(400, str(exc)) from exc
+        pkg.setdefault("project_id", to_brief_model(brief).project_id)
         self.repository.upsert(workspace_id, "campaigns", pkg["package_id"], pkg)
         return {"workspace_id": workspace_id, "campaign": pkg}
 
@@ -441,6 +444,7 @@ class PlatformBackendService:
             raise ApiError(422, "Provide either 'csv_text' or 'json_text'.")
         if result["error"]:
             raise ApiError(400, result["error"])
+        self.repository.upsert(workspace_id, "analytics", "latest", result)
         return {"workspace_id": workspace_id, "analytics": result}
 
     def run_evaluation(self, workspace_id: str, req: EvaluateRequest) -> dict[str, Any]:
@@ -464,6 +468,7 @@ class PlatformBackendService:
             project_id=pid,
             run_id=run.run_id,
         )
+        evaluation.setdefault("brand_name", brief["brand_name"])
         self.repository.upsert(workspace_id, "evaluations", evaluation["evaluation_id"], evaluation)
         self._finish_run(workspace_id, run, result_ref=evaluation["evaluation_id"])
         return {"workspace_id": workspace_id, "run_id": run.run_id, "evaluation": evaluation}
@@ -502,6 +507,13 @@ class PlatformBackendService:
             except (RepositoryError, CorruptedRecordError) as exc:
                 raise ApiError(400, f"Failed to read collection '{name}': {exc}") from exc
 
+        try:
+            latest_analytics = self.repository.get(workspace_id, "analytics", "latest")["data"]
+        except RecordNotFoundError:
+            latest_analytics = None
+        except (RepositoryError, CorruptedRecordError) as exc:
+            raise ApiError(400, f"Failed to read collection 'analytics': {exc}") from exc
+
         return {
             "workspace_id": workspace_id,
             "projects": _safe_list("projects"),
@@ -509,6 +521,7 @@ class PlatformBackendService:
             "strategies": _safe_list("strategies"),
             "campaigns": _safe_list("campaigns"),
             "evaluations": _safe_list("evaluations"),
+            "analytics": latest_analytics,
         }
 
     def export_project_markdown(self, workspace_id: str, project_id: str) -> tuple[str, str]:
@@ -668,14 +681,32 @@ class PlatformBackendService:
                     lines.append("- **Review History:** _No human review decisions recorded._")
                 lines.append("")
 
-        lines.extend([
-            "",
-            "## 6. Analytics",
-            "_No retrievable analytics records are stored in the repository "
-            "(LocalJsonRepository.ALLOWED_COLLECTIONS excludes 'analytics'). "
-            "Sample/simulated analytics can be imported on demand via `POST /v1/analytics/import`._",
-            "",
-        ])
+        try:
+            latest_analytics = self.repository.get(workspace_id, "analytics", "latest")["data"]
+        except RecordNotFoundError:
+            latest_analytics = None
+        except (RepositoryError, CorruptedRecordError) as exc:
+            raise ApiError(400, f"Failed to read collection 'analytics': {exc}") from exc
+
+        lines.extend(["", "## 6. Analytics"])
+        if latest_analytics and isinstance(latest_analytics, dict):
+            a_sum = latest_analytics.get("summary") or {}
+            cur = ", ".join(a_sum.get("currencies") or []) or "unspecified"
+            lines.extend([
+                f"- **Data Label:** `{a_sum.get('data_label', 'imported_user_data')}` (imported workspace snapshot — verify before client use)",
+                f"- **Source:** `{a_sum.get('source_name', 'api_upload')}`",
+                f"- **Rows:** `{a_sum.get('row_count', len(latest_analytics.get('rows') or []))}` (duplicates skipped: `{latest_analytics.get('duplicate_count', 0)}`)",
+                f"- **Currencies:** `{cur}`",
+                f"- **Spend:** `{a_sum.get('spend')}` | **Revenue:** `{a_sum.get('revenue')}`",
+                f"- **CTR:** `{a_sum.get('ctr_pct')}%` | **CPC:** `{a_sum.get('cpc')}` | **CPM:** `{a_sum.get('cpm')}` | **CPA:** `{a_sum.get('cpa')}` | **ROAS:** `{a_sum.get('roas')}` | **MER:** `{a_sum.get('mer')}`",
+                "",
+            ])
+        else:
+            lines.extend([
+                "_No analytics records have been imported into this workspace yet. "
+                "Sample/simulated analytics can be imported via `POST /v1/analytics/import`._",
+                "",
+            ])
 
         markdown = redact_secrets("\n".join(lines).strip() + "\n")
         return f"{pid}-report.md", markdown

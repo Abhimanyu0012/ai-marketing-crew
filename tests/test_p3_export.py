@@ -28,7 +28,7 @@ class ExportEndpointTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             client, _ = self._make_app(tmp)
 
-            # MotoGear has project + evaluation + campaign; no research/strategy
+            # MotoGear has complete illustrative workflow (project + research + strategy + evaluation + campaign)
             r1 = client.get(
                 f"/v1/export/{DEMO_IDS['motogear_project']}",
                 headers={"X-Workspace-Id": DEMO_WORKSPACE_ID},
@@ -41,14 +41,15 @@ class ExportEndpointTests(unittest.TestCase):
             )
             body1 = r1.text
             self.assertIn("ILLUSTRATIVE DRAFT — NOT PUBLISHED", body1)
+            self.assertIn(DEMO_IDS["motogear_research"], body1)
+            self.assertIn(DEMO_IDS["motogear_strategy"], body1)
             self.assertIn(DEMO_IDS["motogear_evaluation"], body1)
             self.assertIn(DEMO_IDS["motogear_campaign"], body1)
             self.assertIn("Budget Allocation Simulated:** `True`", body1)
             self.assertIn("Ready to Publish:** `False`", body1)
-            self.assertIn("Not available in this workspace for this project.", body1)
-            self.assertIn("ALLOWED_COLLECTIONS excludes 'analytics'", body1)
+            self.assertIn("## 6. Analytics", body1)
 
-            # Nyra has project + research + strategy; no evaluation/campaign
+            # Nyra also has complete illustrative workflow (project + research + strategy + evaluation + campaign)
             r2 = client.get(
                 f"/v1/export/{DEMO_IDS['nyra_project']}",
                 headers={"X-Workspace-Id": DEMO_WORKSPACE_ID},
@@ -57,8 +58,11 @@ class ExportEndpointTests(unittest.TestCase):
             body2 = r2.text
             self.assertIn(DEMO_IDS["nyra_research"], body2)
             self.assertIn(DEMO_IDS["nyra_strategy"], body2)
+            self.assertIn(DEMO_IDS["nyra_evaluation"], body2)
+            self.assertIn(DEMO_IDS["nyra_campaign"], body2)
             self.assertIn("ev_nyra_01", body2)
             self.assertIn("Approved by Human:** `False`", body2)
+            self.assertIn("Ready to Publish:** `False`", body2)
 
     def test_approval_history_accuracy_after_transition(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
