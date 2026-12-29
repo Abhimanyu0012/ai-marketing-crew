@@ -19,7 +19,7 @@ from typing import Any
 from .schemas import utc_now_iso
 
 _ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-ALLOWED_COLLECTIONS = frozenset({"projects", "research", "strategies", "campaigns", "evaluations", "runs"})
+ALLOWED_COLLECTIONS = frozenset({"projects", "research", "strategies", "campaigns", "evaluations", "runs", "analytics"})
 
 
 class RepositoryError(ValueError):

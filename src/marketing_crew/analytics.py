@@ -51,6 +51,7 @@ KPI_DEFINITIONS: dict[str, dict[str, str]] = {
     "cpa": {"numerator": "spend", "denominator": "conversions", "unit": "currency/conversion"},
     "conversion_rate_pct": {"numerator": "conversions", "denominator": "clicks", "unit": "%"},
     "roas": {"numerator": "revenue", "denominator": "spend", "unit": "ratio (x)"},
+    "mer": {"numerator": "revenue", "denominator": "spend", "unit": "ratio (x)"},
     "cpl": {"numerator": "spend", "denominator": "leads", "unit": "currency/lead"},
     "aov": {"numerator": "revenue", "denominator": "orders", "unit": "currency/order"},
     "frequency": {"numerator": "impressions", "denominator": "reach", "unit": "impressions/person"},
@@ -82,9 +83,10 @@ def _to_float(raw: Any) -> float | None:
     if not s:
         return None
     try:
-        return float(s)
+        val = float(s)
     except ValueError:
         return None
+    return val if math.isfinite(val) else None
 
 
 def _is_valid_date(raw: str) -> bool:
@@ -123,6 +125,7 @@ def calculate_kpis(
         "cpa": _safe_div(spend, conversions),
         "conversion_rate_pct": _safe_div(conversions, clicks, 100.0),
         "roas": _safe_div(revenue, spend),
+        "mer": _safe_div(revenue, spend),
         "cpl": _safe_div(spend, leads),
         "aov": _safe_div(revenue, orders),
         "frequency": _safe_div(impressions, reach),
@@ -200,7 +203,8 @@ def ingest_records(
     currencies: set[str] = set()
     attr_windows: set[str] = set()
     timezones: set[str] = set()
-    seen_keys: set[tuple[str, str, str]] = set()
+    seen_keys: set[tuple[str, ...]] = set()
+    duplicate_count = 0
     rows: list[dict[str, Any]] = []
 
     for idx, raw_row in enumerate(raw_rows, start=1):
@@ -214,12 +218,6 @@ def ingest_records(
         if date_val and not _is_valid_date(date_val):
             issues.append(f"Row {idx}: invalid date format '{date_val}'.")
 
-        dup_key = (date_val, camp_val.lower(), ad_val.lower())
-        if date_val and dup_key in seen_keys:
-            issues.append(f"Row {idx}: duplicate record for campaign '{camp_val}' on '{date_val}'.")
-            continue
-        seen_keys.add(dup_key)
-
         dims: dict[str, str | None] = {}
         for dk in dim_keys:
             val = str(raw_row.get(resolved.get(dk, ""), "")).strip() if dk in resolved else ""
@@ -228,6 +226,22 @@ def ingest_records(
                 attr_windows.add(val)
             if dk == "timezone" and val:
                 timezones.add(val)
+
+        dup_key = (
+            date_val,
+            (dims.get("platform") or "").lower(),
+            camp_val.lower(),
+            (dims.get("ad_group") or "").lower(),
+            ad_val.lower(),
+            (dims.get("audience") or "").lower(),
+            (dims.get("device") or "").lower(),
+            (dims.get("placement") or "").lower(),
+        )
+        if date_val and dup_key in seen_keys:
+            duplicate_count += 1
+            issues.append(f"Row {idx}: duplicate record for campaign '{camp_val}' on '{date_val}'.")
+            continue
+        seen_keys.add(dup_key)
 
         numeric: dict[str, float | None] = {}
         for mk in metric_keys:
@@ -270,6 +284,7 @@ def ingest_records(
         "error": None,
         "mapped_columns": resolved,
         "rows": rows,
+        "duplicate_count": duplicate_count,
         "summary": summary,
         "recommendations": text_recs,
         "structured_recommendations": [r.model_dump() for r in structured_recs],

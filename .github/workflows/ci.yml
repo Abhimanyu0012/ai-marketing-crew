@@ -5,6 +5,9 @@ on:
     branches: [master, main, "feat/**"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,3 +25,151 @@ jobs:
         run: python -m compileall -q src tests
       - name: Run unit test suite (offline/mocked; no API keys required)
         run: python -m unittest discover -s tests -v
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: test
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image (no publish)
+        run: docker build -t ai-marketing-crew:ci .
+      - name: Smoke-test production container, volume persistence, seeding, and restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          DEMO_PASSCODE="$(python3 -c 'import secrets; print(secrets.token_urlsafe(16))')"
+          echo "::add-mask::${API_KEY}"
+          echo "::add-mask::${DEMO_PASSCODE}"
+          export DEMO_PASSCODE
+
+          docker volume create amc-smoke-data >/dev/null
+          docker run -d --name amc-smoke \
+            -e APP_ENV=production \
+            -e "API_KEY=${API_KEY}" \
+            -e "DEMO_PASSCODE=${DEMO_PASSCODE}" \
+            -e DEMO_WORKSPACE_LOCK=demo \
+            -e STORAGE_DIR=/app/outputs \
+            -e PORT=8000 \
+            -v amc-smoke-data:/app/outputs \
+            -p 127.0.0.1:8000:8000 \
+            ai-marketing-crew:ci
+
+          wait_healthy() {
+            local ready=0
+            for _ in $(seq 1 20); do
+              if curl -fsS http://127.0.0.1:8000/health >/dev/null; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "${ready}" -ne 1 ]; then
+              echo "Container failed to become ready on /health within 20s."
+              exit 1
+            fi
+          }
+
+          wait_healthy
+          health_code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health)"
+          echo "GET /health -> HTTP ${health_code}"
+          test "${health_code}" = "200"
+
+          auth_code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v1/projects)"
+          echo "GET /v1/projects (unauthenticated) -> HTTP ${auth_code}"
+          test "${auth_code}" = "401"
+
+          # Verify non-root appuser can write to mounted volume
+          docker exec amc-smoke python -c "import getpass, pathlib; u = getpass.getuser(); assert u == 'appuser', u; p = pathlib.Path('/app/outputs/.write_probe'); p.write_text('ok', encoding='utf-8'); assert p.read_text(encoding='utf-8') == 'ok'; p.unlink(); print('Volume write check OK as', u)"
+
+          # First seed: expect 10 created, 0 skipped, and verify all 10 via LocalJsonRepository
+          docker exec amc-smoke python -c "from marketing_crew.demo_seed import DEMO_IDS, DEMO_WORKSPACE_ID, seed_demo_workspace; from marketing_crew.repository import LocalJsonRepository; r1 = seed_demo_workspace(); assert r1['created_count'] == 10 and r1['skipped_count'] == 0, r1; repo = LocalJsonRepository('/app/outputs'); expected = [('projects', DEMO_IDS['motogear_project']), ('projects', DEMO_IDS['nyra_project']), ('research', DEMO_IDS['motogear_research']), ('research', DEMO_IDS['nyra_research']), ('strategies', DEMO_IDS['motogear_strategy']), ('strategies', DEMO_IDS['nyra_strategy']), ('evaluations', DEMO_IDS['motogear_evaluation']), ('evaluations', DEMO_IDS['nyra_evaluation']), ('campaigns', DEMO_IDS['motogear_campaign']), ('campaigns', DEMO_IDS['nyra_campaign'])]; [repo.get(DEMO_WORKSPACE_ID, c, i) for c, i in expected]; r2 = seed_demo_workspace(); assert r2['created_count'] == 0 and r2['skipped_count'] == 10, r2; print('Seed run 1 created=10 skipped=0; run 2 created=0 skipped=10; all 10 records verified')"
+
+          # Login, verify Secure/HttpOnly/SameSite cookie + workspace lock + seeded summary,
+          # then restart container and verify old session is invalidated while data persists.
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import urllib.error
+          import urllib.request
+
+          BASE = "http://127.0.0.1:8000"
+          PASSCODE = os.environ["DEMO_PASSCODE"]
+
+          def req(method, path, body=None, headers=None):
+              hdrs = dict(headers or {})
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode("utf-8")
+                  hdrs.setdefault("Content-Type", "application/json")
+              r = urllib.request.Request(BASE + path, data=data, headers=hdrs, method=method)
+              try:
+                  with urllib.request.urlopen(r, timeout=5) as resp:
+                      return resp.status, dict(resp.headers), resp.read().decode("utf-8")
+              except urllib.error.HTTPError as e:
+                  return e.code, dict(e.headers), e.read().decode("utf-8")
+
+          def login():
+              code, hdrs, raw = req("POST", "/auth/login", {"passcode": PASSCODE})
+              assert code == 200, f"Login failed: HTTP {code}"
+              assert PASSCODE not in raw, "Passcode leaked in login response"
+              sc = hdrs.get("Set-Cookie") or hdrs.get("set-cookie") or ""
+              sc_low = sc.lower()
+              assert "amc_session=" in sc_low, "Missing session cookie"
+              assert "httponly" in sc_low, "Missing HttpOnly flag"
+              assert "samesite=lax" in sc_low, "Missing SameSite=Lax flag"
+              assert "secure" in sc_low, "Missing Secure flag in production"
+              token = sc.split("amc_session=", 1)[1].split(";", 1)[0]
+              return token
+
+          def assert_seeded_summary(token):
+              code, _, raw = req("GET", "/v1/workspace/summary", headers={"Cookie": f"amc_session={token}", "X-Workspace-Id": "demo"})
+              assert code == 200, f"Summary failed: HTTP {code}"
+              data = json.loads(raw)
+              assert len(data["projects"]) == 2
+              assert len(data["research"]) == 2
+              assert len(data["strategies"]) == 2
+              assert len(data["campaigns"]) == 2
+              assert len(data["evaluations"]) == 2
+
+          tok1 = login()
+          print("Initial login OK (HttpOnly, SameSite=Lax, Secure verified)")
+          assert_seeded_summary(tok1)
+          lock_code, _, _ = req("GET", "/v1/workspace/summary", headers={"Cookie": f"amc_session={tok1}", "X-Workspace-Id": "other_ws"})
+          assert lock_code == 403, f"Expected 403 for locked workspace, got {lock_code}"
+          print("Pre-restart summary & workspace lock OK")
+
+          subprocess.run(["docker", "restart", "amc-smoke"], check=True)
+          import time
+          ready = False
+          for _ in range(20):
+              try:
+                  c, _, _ = req("GET", "/health")
+                  if c == 200:
+                      ready = True
+                      break
+              except Exception:
+                  pass
+              time.sleep(1)
+          assert ready, "Container failed to recover on /health after restart"
+          print("Post-restart /health -> HTTP 200")
+
+          old_code, _, _ = req("GET", "/v1/workspace/summary", headers={"Cookie": f"amc_session={tok1}", "X-Workspace-Id": "demo"})
+          assert old_code == 401, f"Expected old session to return 401 after restart, got {old_code}"
+          print("Post-restart old session invalidated -> HTTP 401")
+
+          tok2 = login()
+          assert_seeded_summary(tok2)
+          print("Post-restart re-login OK & all 6 seeded records persisted")
+          PY
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs amc-smoke || true
+      - name: Clean up smoke-test container and volume
+        if: always()
+        run: |
+          docker rm -f amc-smoke || true
+          docker volume rm -f amc-smoke-data || true

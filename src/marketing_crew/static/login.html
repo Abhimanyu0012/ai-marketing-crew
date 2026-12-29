@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — AI Marketing Crew</title>
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml" />
+  <link rel="stylesheet" href="/demo/demo.css" />
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+    .login-card {
+      width: 100%;
+      max-width: 390px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 24px;
+    }
+    .login-card h1 { margin: 12px 0 6px; font-size: 20px; }
+    .login-card p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+    .login-err { margin-top: 12px; font-size: 12.5px; color: var(--rose); min-height: 18px; }
+  </style>
+</head>
+<body>
+  <main class="login-card">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">AMC</div>
+      <div>
+        <div class="brand-name">AI Marketing Crew</div>
+        <div class="brand-sub">Private Demo Access</div>
+      </div>
+    </div>
+    <h1>Sign in to Demo</h1>
+    <p>Enter the private demo passcode to start an HttpOnly server session. No API key is stored in your browser.</p>
+    <form id="loginForm" class="control-group" style="gap: 12px;">
+      <div class="control-group">
+        <label for="passcodeInput">Demo Passcode</label>
+        <input id="passcodeInput" type="password" autocomplete="current-password" required placeholder="Enter demo passcode" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full" id="loginBtn">Sign In</button>
+    </form>
+    <div id="loginErr" class="login-err" role="alert" aria-live="polite"></div>
+  </main>
+
+  <script>
+    (() => {
+      try {
+        if (localStorage.getItem("amc_theme") === "light") {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      } catch (_) {}
+
+      const form = document.getElementById("loginForm");
+      const errEl = document.getElementById("loginErr");
+      const btn = document.getElementById("loginBtn");
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        errEl.textContent = "";
+        btn.disabled = true;
+        try {
+          const res = await fetch("/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ passcode: document.getElementById("passcodeInput").value }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            errEl.textContent = data.error || `Sign-in failed (HTTP ${res.status}).`;
+            btn.disabled = false;
+            return;
+          }
+          window.location.href = "/demo";
+        } catch (err) {
+          errEl.textContent = "Network error. Please try again.";
+          btn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

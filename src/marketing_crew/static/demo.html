@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Marketing Crew — Local Demo Dashboard</title>
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml" />
   <link rel="stylesheet" href="/demo/demo.css" />
 </head>
 <body>
@@ -33,13 +34,10 @@
           <label for="workspaceInput">Workspace</label>
           <input id="workspaceInput" type="text" value="demo" placeholder="demo" autocomplete="off" />
         </div>
-        <div class="control-group" id="apiKeyGroup" hidden>
-          <label for="apiKeyInput">API Key (session only)</label>
-          <input id="apiKeyInput" type="password" placeholder="Enter API_KEY" autocomplete="off" />
-        </div>
         <button class="btn btn-secondary btn-full" id="refreshBtn" type="button">Refresh Workspace</button>
         <button class="btn btn-secondary btn-full" id="themeToggleBtn" type="button">Theme: Dark</button>
-        <p class="auth-note" id="authNote">Checking API status…</p>
+        <button class="btn btn-secondary btn-full" id="logoutBtn" type="button" hidden>Log Out</button>
+        <p class="auth-note" id="authNote">Checking session status…</p>
       </div>
     </aside>
 
@@ -74,6 +72,53 @@
           <h2>Recent Governance & Workflow Activity</h2>
           <div id="overviewActivity" class="content-block muted">No activity recorded yet.</div>
         </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Create New Project</h2>
+            <span class="badge badge-info">POST /v1/projects</span>
+          </div>
+          <form id="createProjectForm" class="form-grid">
+            <div class="control-group">
+              <label for="newBrandName">Brand Name</label>
+              <input id="newBrandName" type="text" required placeholder="e.g. Kairo Roasters" />
+            </div>
+            <div class="control-group">
+              <label for="newCategory">Product Category</label>
+              <input id="newCategory" type="text" required placeholder="e.g. Specialty Coffee" />
+            </div>
+            <div class="control-group full-span">
+              <label for="newBrandDesc">Description</label>
+              <input id="newBrandDesc" type="text" required placeholder="Short factual summary of the brand" />
+            </div>
+            <div class="control-group">
+              <label for="newAudience">Target Audience</label>
+              <input id="newAudience" type="text" required placeholder="e.g. Remote workers in Indian metros" />
+            </div>
+            <div class="control-group">
+              <label for="newObjective">Marketing Objective</label>
+              <input id="newObjective" type="text" required placeholder="e.g. Grow organic reach and sample inquiries" />
+            </div>
+            <div class="control-group">
+              <label for="newVoice">Brand Voice</label>
+              <input id="newVoice" type="text" required value="Practical, clear, zero hype" />
+            </div>
+            <div class="control-group">
+              <label for="newPlatforms">Platforms (comma-separated)</label>
+              <input id="newPlatforms" type="text" required value="Instagram, LinkedIn" />
+            </div>
+            <div class="control-group">
+              <label for="newPillars">Content Pillars (comma-separated)</label>
+              <input id="newPillars" type="text" required value="Education, Product Care, Community" />
+            </div>
+            <div class="control-group">
+              <label for="newDuration">Campaign Duration</label>
+              <input id="newDuration" type="text" required value="7-day pilot sprint" />
+            </div>
+            <div class="full-span action-row">
+              <button class="btn btn-primary" type="submit" id="createProjectBtn">Create Project</button>
+            </div>
+          </form>
+        </div>
       </section>
 
       <!-- 2. Research -->
@@ -84,6 +129,9 @@
             <span class="badge badge-info" id="researchStatusBadge">NEEDS VERIFICATION</span>
           </div>
           <div id="researchSummary" class="content-block muted">No research record found for this project in the current workspace.</div>
+          <div class="action-row" style="margin-top: 12px;">
+            <button class="btn btn-primary" type="button" id="runResearchBtn">Run Market Research</button>
+          </div>
         </div>
         <div class="card">
           <h3>Evidence Records</h3>
@@ -104,6 +152,9 @@
           </div>
           <div id="strategyMeta" class="meta-row"></div>
           <div id="strategyBody" class="rich-md muted">No strategy record found for this project.</div>
+          <div class="action-row" style="margin-top: 12px;">
+            <button class="btn btn-primary" type="button" id="generateStrategyBtn">Generate Strategy</button>
+          </div>
         </div>
       </section>
 
@@ -115,6 +166,9 @@
             <span class="badge badge-warn" id="campaignStatusBadge">DRAFT — NOT READY TO PUBLISH</span>
           </div>
           <div id="campaignOverview" class="content-block muted">No campaign package found for this project.</div>
+          <div class="action-row" style="margin-top: 12px;">
+            <button class="btn btn-primary" type="button" id="createCampaignBtn">Create Campaign Draft</button>
+          </div>
         </div>
         <div class="card">
           <h3>Simulated Budget Allocation</h3>
@@ -139,6 +193,9 @@
             <span class="badge badge-warn" id="approvalStateBadge">NO EVALUATION</span>
           </div>
           <div id="approvalSummary" class="content-block muted">No governance evaluation found for this project.</div>
+          <div class="action-row" style="margin-top: 12px;">
+            <button class="btn btn-secondary" type="button" id="runEvaluationBtn">Run Governance Evaluation</button>
+          </div>
         </div>
 
         <div class="card">
@@ -179,9 +236,9 @@
         <div class="card">
           <div class="card-head">
             <h2>Campaign Analytics Import</h2>
-            <span class="badge badge-info">SAMPLE / SIMULATED — NOT PERSISTED</span>
+            <span class="badge badge-info">SAMPLE / SIMULATED — PERSISTED</span>
           </div>
-          <p class="hint">Data is parsed via <code>POST /v1/analytics/import</code>. <code>LocalJsonRepository</code> does not persist analytics records.</p>
+          <p class="hint">Parsed via <code>POST /v1/analytics/import</code> and persisted in the workspace <code>analytics</code> collection across reloads and restarts.</p>
           <div class="action-row">
             <button class="btn btn-primary" type="button" id="loadSampleCsvBtn">Load & Analyze Sample CSV</button>
             <label class="btn btn-secondary file-label" for="csvFileInput">Upload CSV File</label>

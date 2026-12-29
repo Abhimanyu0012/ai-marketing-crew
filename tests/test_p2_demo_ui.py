@@ -49,10 +49,15 @@ class DemoDashboardTests(unittest.TestCase):
             self.assertEqual(r_demo.status_code, 200)
             data = r_demo.json()
             self.assertEqual(len(data["projects"]), 2)
-            self.assertEqual(len(data["research"]), 1)
-            self.assertEqual(len(data["strategies"]), 1)
-            self.assertEqual(len(data["campaigns"]), 1)
-            self.assertEqual(len(data["evaluations"]), 1)
+            self.assertEqual(len(data["research"]), 2)
+            self.assertEqual(len(data["strategies"]), 2)
+            self.assertEqual(len(data["campaigns"]), 2)
+            self.assertEqual(len(data["evaluations"]), 2)
+
+            js = client.get("/demo/demo.js").text
+            self.assertIn("resetReportPreview", js)
+            self.assertIn("projectEvals", js)
+            self.assertIn("No human review transitions recorded yet for this project.", js)
 
             r_other = client.get("/v1/workspace/summary", headers={"X-Workspace-Id": "empty_ws"})
             self.assertEqual(r_other.status_code, 200)

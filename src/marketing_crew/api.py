@@ -11,8 +11,13 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import secrets
+import threading
+import time
+from collections import deque
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
@@ -21,7 +26,7 @@ from .brief import to_brief_model, validate_brief
 from .config import AppConfig
 from .governance import GovernanceStatus, evaluate_with_governance, transition_approval_status
 from .intelligence import MarketIntelligenceEngine
-from .logging_utils import redact_secrets
+from .logging_utils import redact_secrets, register_secret
 from .providers.base import LLMProvider, ResearchProvider
 from .repository import (
     CorruptedRecordError,
@@ -90,6 +95,85 @@ class TransitionRequest(BaseModel):
     reason: str = ""
 
 
+class SlidingWindowRateLimiter:
+    """Lightweight in-memory sliding-window rate limiter (single-instance only).
+
+    Note: In multi-replica deployments, replace with a shared store (e.g. Redis).
+    """
+
+    def __init__(self, max_requests: int = 60, window_seconds: float = 60.0) -> None:
+        self.max_requests = max(1, int(max_requests))
+        self.window_seconds = max(1.0, float(window_seconds))
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+
+    def allow(self, key: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            bucket = self._buckets.setdefault(key, deque())
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.max_requests:
+                retry_after = max(1, int(self.window_seconds - (now - bucket[0])) + 1)
+                return False, retry_after
+            bucket.append(now)
+            return True, 0
+
+
+class SessionManager:
+    """Thread-safe in-memory opaque session store (single-instance only).
+
+    Stores server-side session records keyed by cryptographically random tokens.
+    Never exposes raw tokens in JSON responses or client-side storage.
+    """
+
+    def __init__(self, ttl_seconds: int = 28800) -> None:
+        self.ttl_seconds = max(60, int(ttl_seconds))
+        self._lock = threading.Lock()
+        self._sessions: dict[str, dict[str, Any]] = {}
+
+    def create(self, *, workspace_scope: str | None = None) -> tuple[str, dict[str, Any]]:
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        record = {
+            "created_at": now,
+            "expires_at": now + self.ttl_seconds,
+            "workspace_scope": workspace_scope,
+        }
+        with self._lock:
+            self._prune_locked(now)
+            self._sessions[token] = record
+        return token, dict(record)
+
+    def validate(self, token: str | None) -> dict[str, Any] | None:
+        if not token:
+            return None
+        now = time.time()
+        with self._lock:
+            rec = self._sessions.get(token)
+            if not rec:
+                return None
+            if rec["expires_at"] <= now:
+                self._sessions.pop(token, None)
+                return None
+            return dict(rec)
+
+    def revoke(self, token: str | None) -> bool:
+        if not token:
+            return False
+        with self._lock:
+            return self._sessions.pop(token, None) is not None
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [k for k, v in self._sessions.items() if v["expires_at"] <= now]
+        for k in expired:
+            self._sessions.pop(k, None)
+
+
+SESSION_COOKIE_NAME = "amc_session"
+
+
 class PlatformBackendService:
     """Framework-agnostic backend service wired to Phase 1–6 public interfaces."""
 
@@ -101,6 +185,12 @@ class PlatformBackendService:
         research_provider: ResearchProvider | None = None,
         llm_provider: LLMProvider | None = None,
         api_key: str | None = None,
+        demo_passcode: str | None = None,
+        session_ttl_seconds: int | None = None,
+        demo_workspace_lock: str | None = None,
+        max_body_bytes: int | None = None,
+        rate_limit_requests: int | None = None,
+        rate_limit_window_seconds: float | None = None,
     ) -> None:
         self.config = config or AppConfig.from_env()
         self.repository = repository or LocalJsonRepository(self.config.storage_dir)
@@ -108,28 +198,94 @@ class PlatformBackendService:
         self.llm_provider = llm_provider
         raw_key = api_key if api_key is not None else os.environ.get("API_KEY")
         self.api_key = raw_key.strip() if raw_key and raw_key.strip() else None
+        raw_pass = demo_passcode if demo_passcode is not None else os.environ.get("DEMO_PASSCODE")
+        self.demo_passcode = raw_pass.strip() if raw_pass and raw_pass.strip() else None
+        if self.config.env == "production" and not self.api_key:
+            raise ValueError(
+                "API_KEY must be configured when APP_ENV=production (fail-closed production guard)."
+            )
+        if self.config.env == "production" and not self.demo_passcode:
+            raise ValueError(
+                "DEMO_PASSCODE must be configured when APP_ENV=production (fail-closed production guard)."
+            )
+        register_secret(self.api_key)
+        register_secret(self.demo_passcode)
+        register_secret(self.config.groq_api_key)
+        raw_lock = demo_workspace_lock if demo_workspace_lock is not None else os.environ.get("DEMO_WORKSPACE_LOCK")
+        self.demo_workspace_lock = (
+            validate_identifier(raw_lock.strip(), label="demo_workspace_lock")
+            if raw_lock and raw_lock.strip()
+            else None
+        )
+        ttl = (
+            session_ttl_seconds
+            if session_ttl_seconds is not None
+            else int(os.environ.get("SESSION_TTL_SECONDS", "28800"))
+        )
+        self.sessions = SessionManager(ttl_seconds=ttl)
+        self.max_body_bytes = max(
+            1024,
+            int(max_body_bytes if max_body_bytes is not None else os.environ.get("MAX_REQUEST_BODY_BYTES", str(1024 * 1024))),
+        )
+        rl_max = rate_limit_requests if rate_limit_requests is not None else int(os.environ.get("RATE_LIMIT_REQUESTS", "60"))
+        rl_win = rate_limit_window_seconds if rate_limit_window_seconds is not None else float(os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "60"))
+        self.rate_limiter = SlidingWindowRateLimiter(max_requests=rl_max, window_seconds=rl_win)
 
     def auth_enabled(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key or self.demo_passcode)
 
-    def authenticate(self, authorization: str | None = None, x_api_key: str | None = None) -> None:
-        """Enforce constant-time API key authentication when API_KEY is configured."""
-        if not self.api_key:
-            return
+    def login_enabled(self) -> bool:
+        return bool(self.demo_passcode)
+
+    def verify_passcode(self, passcode: str | None) -> bool:
+        if not self.demo_passcode or not passcode:
+            return False
+        return hmac.compare_digest(str(passcode).strip(), self.demo_passcode)
+
+    def authenticate_request(
+        self,
+        authorization: str | None = None,
+        x_api_key: str | None = None,
+        session_token: str | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Authenticate via API key header OR valid HttpOnly session cookie.
+
+        Returns ``(auth_mode, session_record)`` where ``auth_mode`` is
+        ``"api_key"``, ``"cookie"``, or ``"none"`` (only when auth is disabled).
+        """
+        if not self.auth_enabled():
+            return "none", None
         token = ""
         if authorization and authorization.lower().startswith("bearer "):
             token = authorization[7:].strip()
         elif x_api_key:
             token = x_api_key.strip()
-        if not token or not hmac.compare_digest(token, self.api_key):
-            raise ApiError(401, "Missing or invalid API credentials.")
+        if self.api_key and token and hmac.compare_digest(token, self.api_key):
+            return "api_key", None
+        if session_token:
+            rec = self.sessions.validate(session_token)
+            if rec is not None:
+                return "cookie", rec
+        raise ApiError(401, "Missing or invalid API credentials.")
 
-    def check_workspace(self, workspace_id: str | None) -> str:
-        raw = workspace_id if (workspace_id is not None and str(workspace_id).strip() != "") else "default"
+    def authenticate(self, authorization: str | None = None, x_api_key: str | None = None, session_token: str | None = None) -> None:
+        """Enforce constant-time API key or session-cookie authentication when enabled."""
+        self.authenticate_request(authorization, x_api_key, session_token)
+
+    def check_workspace(self, workspace_id: str | None, *, session_record: dict[str, Any] | None = None) -> str:
+        default_ws = (
+            session_record.get("workspace_scope")
+            if session_record and session_record.get("workspace_scope")
+            else "default"
+        )
+        raw = workspace_id if (workspace_id is not None and str(workspace_id).strip() != "") else default_ws
         try:
-            return validate_identifier(raw, label="workspace_id")
+            ws = validate_identifier(raw, label="workspace_id")
         except RepositoryError as exc:
             raise ApiError(400, str(exc)) from exc
+        if session_record and session_record.get("workspace_scope") and ws != session_record["workspace_scope"]:
+            raise ApiError(403, "Session is locked to a single demo workspace.")
+        return ws
 
     def _start_run(self, workspace_id: str, project_id: str, workflow_name: str) -> WorkflowRunRecord:
         run = WorkflowRunRecord(project_id=project_id, workflow_name=workflow_name, status="running")
@@ -233,6 +389,8 @@ class PlatformBackendService:
             )
             self.repository.upsert(workspace_id, "research", report.research_id, report.model_dump())
             serializable = {k: v for k, v in strategy.items() if k != "structured_strategy"}
+            serializable.setdefault("project_id", pid)
+            serializable.setdefault("brand_name", brief["brand_name"])
             self.repository.upsert(workspace_id, "strategies", strategy["strategy_id"], serializable)
             self._finish_run(workspace_id, run, result_ref=strategy["strategy_id"])
         except ValueError as exc:
@@ -273,6 +431,7 @@ class PlatformBackendService:
             )
         except ValueError as exc:
             raise ApiError(400, str(exc)) from exc
+        pkg.setdefault("project_id", to_brief_model(brief).project_id)
         self.repository.upsert(workspace_id, "campaigns", pkg["package_id"], pkg)
         return {"workspace_id": workspace_id, "campaign": pkg}
 
@@ -285,6 +444,7 @@ class PlatformBackendService:
             raise ApiError(422, "Provide either 'csv_text' or 'json_text'.")
         if result["error"]:
             raise ApiError(400, result["error"])
+        self.repository.upsert(workspace_id, "analytics", "latest", result)
         return {"workspace_id": workspace_id, "analytics": result}
 
     def run_evaluation(self, workspace_id: str, req: EvaluateRequest) -> dict[str, Any]:
@@ -308,6 +468,7 @@ class PlatformBackendService:
             project_id=pid,
             run_id=run.run_id,
         )
+        evaluation.setdefault("brand_name", brief["brand_name"])
         self.repository.upsert(workspace_id, "evaluations", evaluation["evaluation_id"], evaluation)
         self._finish_run(workspace_id, run, result_ref=evaluation["evaluation_id"])
         return {"workspace_id": workspace_id, "run_id": run.run_id, "evaluation": evaluation}
@@ -346,6 +507,13 @@ class PlatformBackendService:
             except (RepositoryError, CorruptedRecordError) as exc:
                 raise ApiError(400, f"Failed to read collection '{name}': {exc}") from exc
 
+        try:
+            latest_analytics = self.repository.get(workspace_id, "analytics", "latest")["data"]
+        except RecordNotFoundError:
+            latest_analytics = None
+        except (RepositoryError, CorruptedRecordError) as exc:
+            raise ApiError(400, f"Failed to read collection 'analytics': {exc}") from exc
+
         return {
             "workspace_id": workspace_id,
             "projects": _safe_list("projects"),
@@ -353,6 +521,7 @@ class PlatformBackendService:
             "strategies": _safe_list("strategies"),
             "campaigns": _safe_list("campaigns"),
             "evaluations": _safe_list("evaluations"),
+            "analytics": latest_analytics,
         }
 
     def export_project_markdown(self, workspace_id: str, project_id: str) -> tuple[str, str]:
@@ -512,14 +681,32 @@ class PlatformBackendService:
                     lines.append("- **Review History:** _No human review decisions recorded._")
                 lines.append("")
 
-        lines.extend([
-            "",
-            "## 6. Analytics",
-            "_No retrievable analytics records are stored in the repository "
-            "(LocalJsonRepository.ALLOWED_COLLECTIONS excludes 'analytics'). "
-            "Sample/simulated analytics can be imported on demand via `POST /v1/analytics/import`._",
-            "",
-        ])
+        try:
+            latest_analytics = self.repository.get(workspace_id, "analytics", "latest")["data"]
+        except RecordNotFoundError:
+            latest_analytics = None
+        except (RepositoryError, CorruptedRecordError) as exc:
+            raise ApiError(400, f"Failed to read collection 'analytics': {exc}") from exc
+
+        lines.extend(["", "## 6. Analytics"])
+        if latest_analytics and isinstance(latest_analytics, dict):
+            a_sum = latest_analytics.get("summary") or {}
+            cur = ", ".join(a_sum.get("currencies") or []) or "unspecified"
+            lines.extend([
+                f"- **Data Label:** `{a_sum.get('data_label', 'imported_user_data')}` (imported workspace snapshot — verify before client use)",
+                f"- **Source:** `{a_sum.get('source_name', 'api_upload')}`",
+                f"- **Rows:** `{a_sum.get('row_count', len(latest_analytics.get('rows') or []))}` (duplicates skipped: `{latest_analytics.get('duplicate_count', 0)}`)",
+                f"- **Currencies:** `{cur}`",
+                f"- **Spend:** `{a_sum.get('spend')}` | **Revenue:** `{a_sum.get('revenue')}`",
+                f"- **CTR:** `{a_sum.get('ctr_pct')}%` | **CPC:** `{a_sum.get('cpc')}` | **CPM:** `{a_sum.get('cpm')}` | **CPA:** `{a_sum.get('cpa')}` | **ROAS:** `{a_sum.get('roas')}` | **MER:** `{a_sum.get('mer')}`",
+                "",
+            ])
+        else:
+            lines.extend([
+                "_No analytics records have been imported into this workspace yet. "
+                "Sample/simulated analytics can be imported via `POST /v1/analytics/import`._",
+                "",
+            ])
 
         markdown = redact_secrets("\n".join(lines).strip() + "\n")
         return f"{pid}-report.md", markdown
@@ -529,17 +716,70 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
     """Create a live ASGI Starlette app (uses already-installed starlette)."""
     from starlette.applications import Starlette
     from starlette.requests import Request
-    from starlette.responses import JSONResponse, Response
+    from starlette.responses import JSONResponse, RedirectResponse, Response
     from starlette.routing import Route
 
     svc = service or PlatformBackendService()
 
-    async def _handle(request: Request, fn: Any, *, auth: bool = True) -> JSONResponse:
+    def _check_rate_limit(req: Request) -> JSONResponse | None:
+        # Uses direct peer IP; do not trust arbitrary X-Forwarded-For headers.
+        # Behind a managed reverse proxy (e.g. Render), visitors may share one IP bucket.
+        client_id = req.client.host if req.client and req.client.host else "local"
+        allowed, retry_after = svc.rate_limiter.allow(client_id)
+        if not allowed:
+            return JSONResponse(
+                {"error": "Rate limit exceeded. Try again later."},
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+            )
+        return None
+
+    async def _read_json_limited(request: Request) -> Any:
+        cl = request.headers.get("content-length")
+        if cl:
+            try:
+                if int(cl) > svc.max_body_bytes:
+                    raise ApiError(413, f"Request body exceeds maximum allowed size ({svc.max_body_bytes} bytes).")
+            except ValueError:
+                pass
+        raw = await request.body()
+        if len(raw) > svc.max_body_bytes:
+            raise ApiError(413, f"Request body exceeds maximum allowed size ({svc.max_body_bytes} bytes).")
+        return json.loads(raw.decode("utf-8")) if raw else {}
+
+    def _check_csrf(req: Request, auth_mode: str) -> None:
+        if auth_mode != "cookie":
+            return
+        host = (req.headers.get("host") or "").strip().lower()
+        origin = (req.headers.get("origin") or "").strip()
+        referer = (req.headers.get("referer") or "").strip()
+        if origin:
+            origin_host = (urlparse(origin).netloc or "").strip().lower()
+            if not origin_host or origin_host != host:
+                raise ApiError(403, "Cross-origin request rejected (CSRF guard).")
+        elif referer:
+            ref_host = (urlparse(referer).netloc or "").strip().lower()
+            if not ref_host or ref_host != host:
+                raise ApiError(403, "Cross-origin request rejected (CSRF guard).")
+
+    async def _handle(request: Request, fn: Any, *, auth: bool = True, rate_limit: bool = True) -> JSONResponse:
         try:
+            if rate_limit:
+                limited = _check_rate_limit(request)
+                if limited is not None:
+                    return limited
+            session_rec: dict[str, Any] | None = None
+            auth_mode = "none"
             if auth:
-                svc.authenticate(request.headers.get("authorization"), request.headers.get("x-api-key"))
-            ws = svc.check_workspace(request.headers.get("x-workspace-id"))
-            body = await request.json() if request.method == "POST" else None
+                auth_mode, session_rec = svc.authenticate_request(
+                    request.headers.get("authorization"),
+                    request.headers.get("x-api-key"),
+                    request.cookies.get(SESSION_COOKIE_NAME),
+                )
+            if request.method == "POST":
+                _check_csrf(request, auth_mode)
+            ws = svc.check_workspace(request.headers.get("x-workspace-id"), session_record=session_rec)
+            body = await _read_json_limited(request) if request.method == "POST" else None
             return JSONResponse(fn(ws, body))
         except ApiError as exc:
             return JSONResponse({"error": exc.message}, status_code=exc.status_code)
@@ -548,16 +788,23 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
         except Exception as exc:
             return JSONResponse({"error": redact_secrets(str(exc))}, status_code=422)
 
-    def _ep(fn: Any, *, auth: bool = True) -> Any:
+    def _ep(fn: Any, *, auth: bool = True, rate_limit: bool = True) -> Any:
         async def _endpoint(req: Request) -> JSONResponse:
-            return await _handle(req, lambda ws, body: fn(ws, body, req), auth=auth)
+            return await _handle(req, lambda ws, body: fn(ws, body, req), auth=auth, rate_limit=rate_limit)
 
         return _endpoint
 
     async def _export_endpoint(req: Request) -> Response:
         try:
-            svc.authenticate(req.headers.get("authorization"), req.headers.get("x-api-key"))
-            ws = svc.check_workspace(req.headers.get("x-workspace-id"))
+            limited = _check_rate_limit(req)
+            if limited is not None:
+                return limited
+            _, session_rec = svc.authenticate_request(
+                req.headers.get("authorization"),
+                req.headers.get("x-api-key"),
+                req.cookies.get(SESSION_COOKIE_NAME),
+            )
+            ws = svc.check_workspace(req.headers.get("x-workspace-id"), session_record=session_rec)
             filename, md = svc.export_project_markdown(ws, req.path_params["project_id"])
             return Response(
                 content=md,
@@ -577,7 +824,16 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
         return Response(content=target.read_text(encoding="utf-8"), media_type=media_type)
 
     async def _demo_html(req: Request) -> Response:
+        if svc.auth_enabled():
+            cookie_tok = req.cookies.get(SESSION_COOKIE_NAME)
+            if not svc.sessions.validate(cookie_tok):
+                return RedirectResponse(url="/login", status_code=302)
         return await _static_file("demo.html", "text/html; charset=utf-8")
+
+    async def _login_html(req: Request) -> Response:
+        if svc.auth_enabled() and svc.sessions.validate(req.cookies.get(SESSION_COOKIE_NAME)):
+            return RedirectResponse(url="/demo", status_code=302)
+        return await _static_file("login.html", "text/html; charset=utf-8")
 
     async def _demo_css(req: Request) -> Response:
         return await _static_file("demo.css", "text/css; charset=utf-8")
@@ -585,9 +841,90 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
     async def _demo_js(req: Request) -> Response:
         return await _static_file("demo.js", "application/javascript; charset=utf-8")
 
-    async def _sample_csv_endpoint(req: Request) -> Response:
+    async def _favicon(req: Request) -> Response:
+        return await _static_file("favicon.svg", "image/svg+xml")
+
+    async def _auth_login(req: Request) -> Response:
+        limited = _check_rate_limit(req)
+        if limited is not None:
+            return limited
+        if not svc.login_enabled():
+            return JSONResponse({"error": "Demo passcode login is not enabled on this server."}, status_code=403)
         try:
-            svc.authenticate(req.headers.get("authorization"), req.headers.get("x-api-key"))
+            body = await _read_json_limited(req)
+        except ApiError as exc:
+            return JSONResponse({"error": exc.message}, status_code=exc.status_code)
+        except json.JSONDecodeError:
+            return JSONResponse({"error": "Invalid JSON body."}, status_code=400)
+        passcode = str(body.get("passcode") or "") if isinstance(body, dict) else ""
+        if not svc.verify_passcode(passcode):
+            return JSONResponse({"error": "Invalid passcode."}, status_code=401)
+        token, rec = svc.sessions.create(workspace_scope=svc.demo_workspace_lock)
+        resp = JSONResponse({
+            "authenticated": True,
+            "expires_at": rec["expires_at"],
+            "workspace_scope": rec["workspace_scope"],
+        })
+        resp.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=token,
+            max_age=svc.sessions.ttl_seconds,
+            httponly=True,
+            samesite="lax",
+            secure=(svc.config.env == "production"),
+            path="/",
+        )
+        return resp
+
+    async def _auth_logout(req: Request) -> Response:
+        try:
+            cookie_tok = req.cookies.get(SESSION_COOKIE_NAME)
+            if cookie_tok:
+                _check_csrf(req, "cookie")
+                svc.sessions.revoke(cookie_tok)
+        except ApiError as exc:
+            return JSONResponse({"error": exc.message}, status_code=exc.status_code)
+        resp = JSONResponse({"authenticated": False})
+        resp.delete_cookie(
+            key=SESSION_COOKIE_NAME,
+            path="/",
+            samesite="lax",
+            httponly=True,
+            secure=(svc.config.env == "production"),
+        )
+        return resp
+
+    async def _auth_session(req: Request) -> Response:
+        cookie_tok = req.cookies.get(SESSION_COOKIE_NAME)
+        rec = svc.sessions.validate(cookie_tok)
+        if rec is not None:
+            return JSONResponse({
+                "authenticated": True,
+                "auth_enabled": svc.auth_enabled(),
+                "login_enabled": svc.login_enabled(),
+                "auth_mode": "cookie",
+                "workspace_scope": rec["workspace_scope"],
+                "expires_at": rec["expires_at"],
+            })
+        return JSONResponse({
+            "authenticated": not svc.auth_enabled(),
+            "auth_enabled": svc.auth_enabled(),
+            "login_enabled": svc.login_enabled(),
+            "auth_mode": "none" if not svc.auth_enabled() else "unauthenticated",
+            "workspace_scope": svc.demo_workspace_lock,
+            "expires_at": None,
+        })
+
+    async def _sample_csv_endpoint(req: Request) -> Response:
+        limited = _check_rate_limit(req)
+        if limited is not None:
+            return limited
+        try:
+            svc.authenticate_request(
+                req.headers.get("authorization"),
+                req.headers.get("x-api-key"),
+                req.cookies.get(SESSION_COOKIE_NAME),
+            )
         except ApiError as exc:
             return JSONResponse({"error": exc.message}, status_code=exc.status_code)
         csv_path = Path(__file__).resolve().parents[2] / "examples" / "sample_campaign_analytics.csv"
@@ -596,11 +933,16 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
         return Response(content=csv_path.read_text(encoding="utf-8"), media_type="text/csv; charset=utf-8")
 
     routes = [
-        Route("/health", _ep(lambda ws, _, req: svc.health(), auth=False), methods=["GET"]),
-        Route("/ready", _ep(lambda ws, _, req: svc.readiness(), auth=False), methods=["GET"]),
+        Route("/health", _ep(lambda ws, _, req: svc.health(), auth=False, rate_limit=False), methods=["GET"]),
+        Route("/ready", _ep(lambda ws, _, req: svc.readiness(), auth=False, rate_limit=False), methods=["GET"]),
+        Route("/login", _login_html, methods=["GET"]),
+        Route("/auth/login", _auth_login, methods=["POST"]),
+        Route("/auth/logout", _auth_logout, methods=["POST"]),
+        Route("/auth/session", _auth_session, methods=["GET"]),
         Route("/demo", _demo_html, methods=["GET"]),
         Route("/demo/demo.css", _demo_css, methods=["GET"]),
         Route("/demo/demo.js", _demo_js, methods=["GET"]),
+        Route("/favicon.ico", _favicon, methods=["GET"]),
         Route("/v1/workspace/summary", _ep(lambda ws, _, req: svc.workspace_summary(ws)), methods=["GET"]),
         Route("/v1/demo/sample-csv", _sample_csv_endpoint, methods=["GET"]),
         Route("/v1/projects", _ep(lambda ws, body, req: svc.create_project(ws, ProjectCreateRequest(**body))), methods=["POST"]),

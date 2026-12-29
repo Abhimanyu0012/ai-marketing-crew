@@ -34,7 +34,7 @@ The private local dashboard (`src/marketing_crew/static/`) is built with zero-bu
 3. **Strategy** — Draft status, research reference, cited evidence IDs, and Markdown strategy output.
 4. **Campaign Studio** — Campaign overview, 7-day content calendar, channel-specific variants, and simulated budget allocation bar chart.
 5. **Approvals** — Evaluation status, failed quality gates, confirmation modal, live `POST /v1/evaluations/{eval_id}/transition` actions, and audit history.
-6. **Analytics** — Load P1 sample CSV (`GET /v1/demo/sample-csv`) or upload a local CSV through `POST /v1/analytics/import` with KPI cards and data-quality warnings (labelled `SAMPLE / SIMULATED — NOT PERSISTED`).
+6. **Analytics** — Load P1 sample CSV (`GET /v1/demo/sample-csv`) or upload a local CSV through `POST /v1/analytics/import` with 8 KPI cards (`Rows`, `Spend`, `Revenue`, `CTR`, `CPC`, `CPM`, `CPA`, `ROAS/MER`) and data-quality warnings (labelled `SAMPLE / SIMULATED — PERSISTED`).
 7. **Reports** — Live Markdown preview and `.md` download via `GET /v1/export/{project_id}` (`ILLUSTRATIVE DRAFT — NOT PUBLISHED`).
 
 ---
@@ -117,7 +117,7 @@ Repeated runs skip existing records without duplicating or overwriting user edit
 ## API Authentication & Local Privacy
 
 - **Default local mode:** Leaving `API_KEY` empty permits unauthenticated **local-development** mode only (reported explicitly by `GET /health` as `auth_enabled: false`). Keep the server bound to `127.0.0.1`.
-- **Authenticated mode:** When `API_KEY` is set in the environment, all `/v1/*` routes enforce constant-time (`hmac.compare_digest`) validation via `Authorization: Bearer <key>` or `X-API-Key: <key>`, returning `401` on missing/invalid credentials. The `/demo` UI reveals a session-only API key field when `/health` reports `auth_enabled: true`.
+- **Authenticated mode:** When `API_KEY` or `DEMO_PASSCODE` is set in the environment, all `/v1/*` routes enforce constant-time (`hmac.compare_digest`) validation via `Authorization: Bearer <key>`, `X-API-Key: <key>`, or an `HttpOnly; SameSite=Lax` server-managed session cookie (`POST /auth/login`), returning `401` on missing/invalid credentials. In `APP_ENV=production`, both `API_KEY` and `DEMO_PASSCODE` are required (fail-closed startup guard).
 - **Workspace isolation:** Every workspace-scoped route validates `X-Workspace-Id` against `^[a-zA-Z0-9_-]{1,64}$` and isolates data under `outputs/workspaces/<workspace_id>/`.
 - **Secret redaction:** `ApiError`, run logs, and exported reports pass through `redact_secrets()`. Never commit `.env` or API keys.
 
@@ -126,8 +126,8 @@ Repeated runs skip existing records without duplicating or overwriting user edit
 ## Analytics Import & Sample-Data Limitations
 
 - Sample fixture: [`examples/sample_campaign_analytics.csv`](examples/sample_campaign_analytics.csv) — **8 simulated INR rows** prefixed with `[SAMPLE]` across Meta and Google Ads.
-- `LocalJsonRepository.ALLOWED_COLLECTIONS` contains `{"projects", "research", "strategies", "campaigns", "evaluations", "runs"}` and **excludes `"analytics"`**.
-- As a result, sample analytics are **validated at seed time** and **imported on demand** through `POST /v1/analytics/import`. They are **not persisted** in `LocalJsonRepository`.
+- `LocalJsonRepository.ALLOWED_COLLECTIONS` contains `{"projects", "research", "strategies", "campaigns", "evaluations", "runs", "analytics"}`.
+- Imported analytics are persisted in the workspace `analytics` collection (`latest.json`) across page reloads and server restarts, while remaining clearly labelled as imported/simulated data.
 
 ---
 
@@ -146,7 +146,7 @@ Repeated runs skip existing records without duplicating or overwriting user edit
 - Endpoint: `GET /v1/export/{project_id}` (requires `X-Workspace-Id` and auth when `API_KEY` is set).
 - Returns a downloadable Markdown file (`text/markdown; charset=utf-8`, `Content-Disposition: attachment; filename="<project_id>-report.md"`).
 - Always includes `> **ILLUSTRATIVE DRAFT — NOT PUBLISHED**`.
-- Includes available project, research, strategy, campaign, and governance records; marks missing sections honestly (`Not available in this workspace for this project.`) and notes that analytics are not persisted in the repository.
+- Includes available project, research, strategy, campaign, governance, and persisted workspace analytics snapshot records; marks missing sections honestly (`Not available in this workspace for this project.`).
 - Redacts secrets via `redact_secrets()` across the entire output.
 
 ---

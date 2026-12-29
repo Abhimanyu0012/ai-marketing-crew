@@ -7,10 +7,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md content_calendar.md ./
 COPY src ./src
 COPY agents ./agents
 COPY briefs ./briefs
+COPY examples ./examples
 COPY crew.jsonc eval.jsonc ./
 
 RUN pip install --no-cache-dir -e ".[api]" \
@@ -22,6 +23,6 @@ USER appuser
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)" || exit 1
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8000') + '/health', timeout=3)" || exit 1
 
-CMD ["uvicorn", "marketing_crew.api:create_starlette_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn marketing_crew.api:create_starlette_app --factory --host 0.0.0.0 --port ${PORT:-8000}"]

@@ -7,6 +7,7 @@
     activeProjectId: "",
     analytics: null,
     activeSection: "overview",
+    authMode: "none",
   };
 
   const titles = {
@@ -112,13 +113,25 @@
   }
 
   function headers(extra = {}) {
-    const h = {
+    return {
       "X-Workspace-Id": ($("workspaceInput").value || "demo").trim(),
       ...extra,
     };
-    const key = ($("apiKeyInput").value || "").trim();
-    if (key) h["X-API-Key"] = key;
-    return h;
+  }
+
+  function fmtMoney(val, currency = "INR") {
+    const num = Number(val);
+    if (val === null || val === undefined || val === "" || !Number.isFinite(num)) return "N/A";
+    const c = String(currency || "INR").toUpperCase();
+    const prefix = c === "INR" ? "₹" : (c === "USD" ? "$" : `${c} `);
+    const locale = c === "INR" ? "en-IN" : "en-US";
+    return `${prefix}${num.toLocaleString(locale, { maximumFractionDigits: 2 })}`;
+  }
+
+  function fmtNum(val, suffix = "", digits = 2) {
+    const num = Number(val);
+    if (val === null || val === undefined || val === "" || !Number.isFinite(num)) return "N/A";
+    return `${num.toFixed(digits)}${suffix}`;
   }
 
   async function apiFetch(path, opts = {}) {
@@ -128,6 +141,10 @@
     });
     const contentType = res.headers.get("content-type") || "";
     if (!res.ok) {
+      if (res.status === 401 && path !== "/auth/session" && state.authMode === "cookie") {
+        window.location.href = "/login";
+        throw new Error("Session expired. Redirecting to sign in…");
+      }
       let detail = `HTTP ${res.status}`;
       if (contentType.includes("application/json")) {
         const data = await res.json().catch(() => ({}));
@@ -149,6 +166,13 @@
     const b1 = String(item.brand_name || "").trim().toLowerCase();
     const b2 = String(project.brand_name || "").trim().toLowerCase();
     return Boolean(b1 && b2 && b1 === b2);
+  }
+
+  function resetReportPreview() {
+    const el = $("reportPreview");
+    if (el) {
+      el.innerHTML = '<p class="muted">Click "Preview Report" to load the combined Markdown report for the selected project.</p>';
+    }
   }
 
   function renderAll() {
@@ -212,12 +236,13 @@
       <p class="muted"><strong>Audience:</strong> ${esc(project.target_audience)} · <strong>Objective:</strong> ${esc(project.marketing_objective)}</p>
     `;
 
+    const projectEvals = project ? evals.filter((e) => matchesProject(e, project)) : [];
     const events = [];
-    evals.forEach((e) => {
+    projectEvals.forEach((e) => {
       (e.audit_events || e.review_history || []).forEach((ev) => events.push({ eval_id: e.evaluation_id, ...ev }));
     });
     if (!events.length) {
-      $("overviewActivity").textContent = "No human review transitions recorded yet in this workspace.";
+      $("overviewActivity").textContent = "No human review transitions recorded yet for this project.";
     } else {
       $("overviewActivity").innerHTML = events
         .slice(-5)
@@ -366,20 +391,20 @@
       return;
     }
     const rows = data.rows || [];
-    const sum = (k) => rows.reduce((acc, r) => acc + (Number(r[k]) || 0), 0);
-    const spend = sum("spend");
-    const rev = sum("revenue");
-    const clicks = sum("clicks");
-    const impr = sum("impressions");
-    const roas = spend > 0 ? (rev / spend).toFixed(2) + "x" : "N/A";
-    const ctr = impr > 0 ? ((clicks / impr) * 100).toFixed(2) + "%" : "N/A";
+    const summary = data.summary || {};
+    const currencies = Array.isArray(summary.currencies) ? summary.currencies : [];
+    const currencyLabel = currencies.length > 1 ? "MIXED" : (currencies[0] || "INR");
+    const moneyCur = currencies.length === 1 ? currencies[0] : "INR";
 
     $("analyticsKpis").innerHTML = [
-      ["Rows", rows.length, "SAMPLE / SIMULATED"],
-      ["Spend", `₹${spend.toLocaleString("en-IN")}`, "INR"],
-      ["Revenue", `₹${rev.toLocaleString("en-IN")}`, "INR"],
-      ["Blended CTR", ctr, "clicks / impressions"],
-      ["Blended ROAS", roas, "revenue / spend"],
+      ["Rows", rows.length, data.duplicate_count ? `SAMPLE (${data.duplicate_count} dup skipped)` : "SAMPLE / SIMULATED"],
+      ["Spend", fmtMoney(summary.spend, moneyCur), currencyLabel],
+      ["Revenue", fmtMoney(summary.revenue, moneyCur), currencyLabel],
+      ["Blended CTR", fmtNum(summary.ctr_pct, "%"), "clicks / impressions"],
+      ["CPC", fmtMoney(summary.cpc, moneyCur), "spend / clicks"],
+      ["CPM", fmtMoney(summary.cpm, moneyCur), "spend / 1k impressions"],
+      ["CPA", fmtMoney(summary.cpa, moneyCur), "spend / conversions"],
+      ["Blended ROAS / MER", fmtNum(summary.roas ?? summary.mer, "x"), "revenue / spend"],
     ]
       .map(([k, v, s]) => `<div class="kpi-card"><div class="kpi-label">${esc(k)}</div><div class="kpi-value">${esc(v)}</div><div class="kpi-sub">${esc(s)}</div></div>`)
       .join("");
@@ -387,11 +412,12 @@
     const byPlatform = {};
     rows.forEach((r) => {
       const k = r.platform || "Unknown";
-      byPlatform[k] = (byPlatform[k] || 0) + (Number(r.spend) || 0);
+      const sp = Number(r.spend);
+      byPlatform[k] = (byPlatform[k] || 0) + (Number.isFinite(sp) ? sp : 0);
     });
     const maxPlat = Math.max(...Object.values(byPlatform), 1);
     $("analyticsChannelChart").innerHTML = Object.entries(byPlatform)
-      .map(([p, amt]) => `<div class="bar-row"><span>${esc(p)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt / maxPlat) * 100)}%"></div></div><span>₹${esc(amt.toLocaleString("en-IN"))}</span></div>`)
+      .map(([p, amt]) => `<div class="bar-row"><span>${esc(p)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt / maxPlat) * 100)}%"></div></div><span>${esc(fmtMoney(amt, moneyCur))}</span></div>`)
       .join("");
 
     const issues = data.issues || [];
@@ -400,8 +426,8 @@
       : "<span class='badge badge-ok'>No data-quality issues detected</span>";
 
     $("analyticsTableWrap").innerHTML = rows.length
-      ? `<table><thead><tr><th>Date</th><th>Platform</th><th>Campaign</th><th>Spend</th><th>Clicks</th><th>Conv.</th><th>ROAS</th></tr></thead><tbody>${rows
-          .map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.platform)}</td><td>${esc(r.campaign)}</td><td>₹${esc(r.spend)}</td><td>${esc(r.clicks)}</td><td>${esc(r.conversions)}</td><td>${esc(r.roas ?? "N/A")}</td></tr>`)
+      ? `<table><thead><tr><th>Date</th><th>Platform</th><th>Campaign</th><th>Spend</th><th>Clicks</th><th>CTR</th><th>Conv.</th><th>ROAS</th></tr></thead><tbody>${rows
+          .map((r) => `<tr><td>${esc(r.date || "—")}</td><td>${esc(r.platform || "—")}</td><td>${esc(r.campaign || "—")}</td><td>${esc(fmtMoney(r.spend, r.currency || moneyCur))}</td><td>${esc(r.clicks ?? "N/A")}</td><td>${esc(fmtNum(r.ctr_pct, "%"))}</td><td>${esc(r.conversions ?? "N/A")}</td><td>${esc(fmtNum(r.roas, "x"))}</td></tr>`)
           .join("")}</tbody></table>`
       : "";
   }
@@ -409,14 +435,28 @@
   async function loadHealthAndWorkspace() {
     showBanner("Loading workspace data…", "info");
     try {
-      const health = await apiFetch("/health");
-      $("apiKeyGroup").hidden = !health.auth_enabled;
-      $("authNote").textContent = health.auth_enabled
-        ? "API_KEY auth enabled (header sent in session)."
-        : "Local dev mode: API_KEY auth disabled.";
+      const session = await apiFetch("/auth/session");
+      state.authMode = session.auth_mode || "none";
+      if (session.auth_enabled && !session.authenticated) {
+        window.location.href = "/login";
+        return;
+      }
+      $("logoutBtn").hidden = session.auth_mode !== "cookie";
+      if (session.workspace_scope) {
+        $("workspaceInput").value = session.workspace_scope;
+        $("workspaceInput").disabled = true;
+      }
+      $("authNote").textContent = session.auth_mode === "cookie"
+        ? (session.workspace_scope ? `Signed in (locked to '${session.workspace_scope}').` : "Signed in via HttpOnly session.")
+        : "Local dev mode: auth disabled.";
 
       state.workspace = ($("workspaceInput").value || "demo").trim();
       state.summary = await apiFetch("/v1/workspace/summary");
+      if (state.summary && state.summary.analytics) {
+        state.analytics = state.summary.analytics;
+      } else {
+        state.analytics = null;
+      }
 
       const sel = $("projectSelect");
       const projects = state.summary.projects || [];
@@ -429,6 +469,7 @@
           .join("");
         if (!projects.some((p) => p.project_id === state.activeProjectId)) {
           state.activeProjectId = projects[0].project_id;
+          resetReportPreview();
         }
         sel.value = state.activeProjectId;
       }
@@ -478,10 +519,19 @@
 
   $("projectSelect").addEventListener("change", (e) => {
     state.activeProjectId = e.target.value;
+    resetReportPreview();
     renderAll();
   });
 
   $("refreshBtn").addEventListener("click", loadHealthAndWorkspace);
+
+  $("logoutBtn").addEventListener("click", async () => {
+    try {
+      await fetch("/auth/logout", { method: "POST" });
+    } finally {
+      window.location.href = "/login";
+    }
+  });
 
   $("transitionForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -514,6 +564,150 @@
     }
   });
 
+  function projectBriefPayload(project) {
+    return {
+      project_id: project.project_id,
+      brand_name: project.brand_name,
+      brand_description: project.brand_description,
+      product_category: project.product_category,
+      target_audience: project.target_audience,
+      marketing_objective: project.marketing_objective,
+      brand_voice: project.brand_voice,
+      content_pillars: project.content_pillars || ["Education"],
+      platforms: project.platforms || ["Instagram"],
+      campaign_duration: project.campaign_duration || "7-day pilot sprint",
+      verified_info: project.verified_info || {},
+    };
+  }
+
+  $("createProjectForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const platforms = $("newPlatforms").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const content_pillars = $("newPillars").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const brief = {
+      brand_name: $("newBrandName").value.trim(),
+      brand_description: $("newBrandDesc").value.trim(),
+      product_category: $("newCategory").value.trim(),
+      target_audience: $("newAudience").value.trim(),
+      marketing_objective: $("newObjective").value.trim(),
+      brand_voice: $("newVoice").value.trim(),
+      platforms,
+      content_pillars,
+      campaign_duration: $("newDuration").value.trim(),
+    };
+    try {
+      const res = await apiFetch("/v1/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief }),
+      });
+      state.activeProjectId = res.project.project_id;
+      resetReportPreview();
+      $("createProjectForm").reset();
+      showBanner(`Created project ${res.project.brand_name} (${res.project.project_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Project creation failed: ${err.message}`, "error");
+    }
+  });
+
+  $("runResearchBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    try {
+      const res = await apiFetch("/v1/research", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: projectBriefPayload(project) }),
+      });
+      showBanner(`Research run completed (${res.report.research_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Research run failed: ${err.message}`, "error");
+    }
+  });
+
+  $("generateStrategyBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    try {
+      const res = await apiFetch("/v1/strategy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: projectBriefPayload(project) }),
+      });
+      showBanner(`Strategy generated (${res.strategy.strategy_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Strategy generation failed: ${err.message}`, "error");
+    }
+  });
+
+  $("createCampaignBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    const strat = (state.summary?.strategies || []).find((s) => matchesProject(s, project));
+    const resRec = (state.summary?.research || []).find((r) => matchesProject(r, project));
+    const evalRec = (state.summary?.evaluations || []).find((ev) => matchesProject(ev, project));
+    const strategy_md = strat?.strategy_md || `# Strategy Draft — ${project.brand_name}\n\n[VERIFY DETAILS]`;
+    const instagram_calendar_md = `# ${project.brand_name} 7-Day Content Calendar (Draft)\n\n- Day 1: Intro educational post [VERIFY SPECS]\n- Day 2: Audience problem-solution reel [VERIFY OFFER]\n`;
+    const supportedChannels = ["instagram", "facebook", "linkedin", "email", "blog", "ad_copy", "landing_page"];
+    const channels = (Array.isArray(project.platforms) ? project.platforms : [])
+      .map((p) => String(p || "").trim().toLowerCase())
+      .filter((p) => supportedChannels.includes(p));
+    if (!channels.length) {
+      showBanner(
+        `No supported Campaign Studio channels found for this project. Supported channels: ${supportedChannels.join(", ")}.`,
+        "error"
+      );
+      return;
+    }
+    try {
+      const res = await apiFetch("/v1/campaigns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brief: projectBriefPayload(project),
+          strategy_md,
+          instagram_calendar_md,
+          channels,
+          research_id: resRec?.research_id || null,
+          eval_id: evalRec?.evaluation_id || null,
+        }),
+      });
+      showBanner(`Campaign draft created (${res.campaign.package_id}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Campaign creation failed: ${err.message}`, "error");
+    }
+  });
+
+  $("runEvaluationBtn").addEventListener("click", async () => {
+    const project = getActiveProject();
+    if (!project) { showBanner("Create or select a project first.", "error"); return; }
+    const strat = (state.summary?.strategies || []).find((s) => matchesProject(s, project));
+    const camp = (state.summary?.campaigns || []).find((c) => matchesProject(c, project));
+    const resRec = (state.summary?.research || []).find((r) => matchesProject(r, project));
+    const strategy_md = strat?.strategy_md || `# Strategy Draft — ${project.brand_name}\n\n[VERIFY DETAILS]`;
+    const calendar_md = camp?.instagram_calendar_md || `# ${project.brand_name} Draft Calendar\n\n[VERIFY DETAILS]`;
+    try {
+      const res = await apiFetch("/v1/evaluations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brief: projectBriefPayload(project),
+          strategy_md,
+          calendar_md,
+          research_id: resRec?.research_id || null,
+        }),
+      });
+      showBanner(`Evaluation created (${res.evaluation.evaluation_id}, risk=${res.evaluation.risk_level}).`, "success");
+      await loadHealthAndWorkspace();
+    } catch (err) {
+      showBanner(`Evaluation failed: ${err.message}`, "error");
+    }
+  });
+
   $("loadSampleCsvBtn").addEventListener("click", async () => {
     try {
       const csv = await apiFetch("/v1/demo/sample-csv");
@@ -525,7 +719,7 @@
       });
       state.analytics = res.analytics;
       renderAnalytics();
-      showBanner(`Loaded & analyzed ${res.analytics.rows.length} simulated rows (not persisted).`, "success");
+      showBanner(`Loaded, analyzed & persisted ${res.analytics.rows.length} simulated rows.`, "success");
     } catch (err) {
       showBanner(`Failed to load/analyze sample CSV: ${err.message}`, "error");
     }
@@ -551,7 +745,7 @@
       });
       state.analytics = res.analytics;
       renderAnalytics();
-      showBanner(`Imported ${res.analytics.rows.length} rows via /v1/analytics/import (not persisted).`, "success");
+      showBanner(`Imported & persisted ${res.analytics.rows.length} rows via /v1/analytics/import.`, "success");
     } catch (err) {
       showBanner(`Analytics import failed: ${err.message}`, "error");
     }
