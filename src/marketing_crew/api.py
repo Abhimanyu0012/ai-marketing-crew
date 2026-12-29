@@ -810,6 +810,9 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
     async def _demo_js(req: Request) -> Response:
         return await _static_file("demo.js", "application/javascript; charset=utf-8")
 
+    async def _favicon(req: Request) -> Response:
+        return await _static_file("favicon.svg", "image/svg+xml")
+
     async def _auth_login(req: Request) -> Response:
         limited = _check_rate_limit(req)
         if limited is not None:
@@ -908,6 +911,7 @@ def create_starlette_app(service: PlatformBackendService | None = None) -> Any:
         Route("/demo", _demo_html, methods=["GET"]),
         Route("/demo/demo.css", _demo_css, methods=["GET"]),
         Route("/demo/demo.js", _demo_js, methods=["GET"]),
+        Route("/favicon.ico", _favicon, methods=["GET"]),
         Route("/v1/workspace/summary", _ep(lambda ws, _, req: svc.workspace_summary(ws)), methods=["GET"]),
         Route("/v1/demo/sample-csv", _sample_csv_endpoint, methods=["GET"]),
         Route("/v1/projects", _ep(lambda ws, body, req: svc.create_project(ws, ProjectCreateRequest(**body))), methods=["POST"]),

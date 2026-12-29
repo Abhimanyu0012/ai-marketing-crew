@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -159,7 +160,7 @@ def build_ab_test_plan(
 
 def build_budget_scenarios(total_budget_inr: float, channels: list[str]) -> dict[str, Any]:
     """Return transparent scenario-based budget allocations (never predictive guarantees)."""
-    if total_budget_inr <= 0 or not channels:
+    if not math.isfinite(total_budget_inr) or total_budget_inr <= 0 or not channels:
         raise ValueError("total_budget_inr must be positive and channels must be non-empty.")
     per_channel = round(total_budget_inr / len(channels), 2)
     return {

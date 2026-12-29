@@ -7,6 +7,7 @@
     activeProjectId: "",
     analytics: null,
     activeSection: "overview",
+    authMode: "none",
   };
 
   const titles = {
@@ -118,6 +119,21 @@
     };
   }
 
+  function fmtMoney(val, currency = "INR") {
+    const num = Number(val);
+    if (val === null || val === undefined || val === "" || !Number.isFinite(num)) return "N/A";
+    const c = String(currency || "INR").toUpperCase();
+    const prefix = c === "INR" ? "₹" : (c === "USD" ? "$" : `${c} `);
+    const locale = c === "INR" ? "en-IN" : "en-US";
+    return `${prefix}${num.toLocaleString(locale, { maximumFractionDigits: 2 })}`;
+  }
+
+  function fmtNum(val, suffix = "", digits = 2) {
+    const num = Number(val);
+    if (val === null || val === undefined || val === "" || !Number.isFinite(num)) return "N/A";
+    return `${num.toFixed(digits)}${suffix}`;
+  }
+
   async function apiFetch(path, opts = {}) {
     const res = await fetch(path, {
       ...opts,
@@ -125,6 +141,10 @@
     });
     const contentType = res.headers.get("content-type") || "";
     if (!res.ok) {
+      if (res.status === 401 && path !== "/auth/session" && state.authMode === "cookie") {
+        window.location.href = "/login";
+        throw new Error("Session expired. Redirecting to sign in…");
+      }
       let detail = `HTTP ${res.status}`;
       if (contentType.includes("application/json")) {
         const data = await res.json().catch(() => ({}));
@@ -363,20 +383,20 @@
       return;
     }
     const rows = data.rows || [];
-    const sum = (k) => rows.reduce((acc, r) => acc + (Number(r[k]) || 0), 0);
-    const spend = sum("spend");
-    const rev = sum("revenue");
-    const clicks = sum("clicks");
-    const impr = sum("impressions");
-    const roas = spend > 0 ? (rev / spend).toFixed(2) + "x" : "N/A";
-    const ctr = impr > 0 ? ((clicks / impr) * 100).toFixed(2) + "%" : "N/A";
+    const summary = data.summary || {};
+    const currencies = Array.isArray(summary.currencies) ? summary.currencies : [];
+    const currencyLabel = currencies.length > 1 ? "MIXED" : (currencies[0] || "INR");
+    const moneyCur = currencies.length === 1 ? currencies[0] : "INR";
 
     $("analyticsKpis").innerHTML = [
-      ["Rows", rows.length, "SAMPLE / SIMULATED"],
-      ["Spend", `₹${spend.toLocaleString("en-IN")}`, "INR"],
-      ["Revenue", `₹${rev.toLocaleString("en-IN")}`, "INR"],
-      ["Blended CTR", ctr, "clicks / impressions"],
-      ["Blended ROAS", roas, "revenue / spend"],
+      ["Rows", rows.length, data.duplicate_count ? `SAMPLE (${data.duplicate_count} dup skipped)` : "SAMPLE / SIMULATED"],
+      ["Spend", fmtMoney(summary.spend, moneyCur), currencyLabel],
+      ["Revenue", fmtMoney(summary.revenue, moneyCur), currencyLabel],
+      ["Blended CTR", fmtNum(summary.ctr_pct, "%"), "clicks / impressions"],
+      ["CPC", fmtMoney(summary.cpc, moneyCur), "spend / clicks"],
+      ["CPM", fmtMoney(summary.cpm, moneyCur), "spend / 1k impressions"],
+      ["CPA", fmtMoney(summary.cpa, moneyCur), "spend / conversions"],
+      ["Blended ROAS / MER", fmtNum(summary.roas ?? summary.mer, "x"), "revenue / spend"],
     ]
       .map(([k, v, s]) => `<div class="kpi-card"><div class="kpi-label">${esc(k)}</div><div class="kpi-value">${esc(v)}</div><div class="kpi-sub">${esc(s)}</div></div>`)
       .join("");
@@ -384,11 +404,12 @@
     const byPlatform = {};
     rows.forEach((r) => {
       const k = r.platform || "Unknown";
-      byPlatform[k] = (byPlatform[k] || 0) + (Number(r.spend) || 0);
+      const sp = Number(r.spend);
+      byPlatform[k] = (byPlatform[k] || 0) + (Number.isFinite(sp) ? sp : 0);
     });
     const maxPlat = Math.max(...Object.values(byPlatform), 1);
     $("analyticsChannelChart").innerHTML = Object.entries(byPlatform)
-      .map(([p, amt]) => `<div class="bar-row"><span>${esc(p)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt / maxPlat) * 100)}%"></div></div><span>₹${esc(amt.toLocaleString("en-IN"))}</span></div>`)
+      .map(([p, amt]) => `<div class="bar-row"><span>${esc(p)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((amt / maxPlat) * 100)}%"></div></div><span>${esc(fmtMoney(amt, moneyCur))}</span></div>`)
       .join("");
 
     const issues = data.issues || [];
@@ -397,8 +418,8 @@
       : "<span class='badge badge-ok'>No data-quality issues detected</span>";
 
     $("analyticsTableWrap").innerHTML = rows.length
-      ? `<table><thead><tr><th>Date</th><th>Platform</th><th>Campaign</th><th>Spend</th><th>Clicks</th><th>Conv.</th><th>ROAS</th></tr></thead><tbody>${rows
-          .map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.platform)}</td><td>${esc(r.campaign)}</td><td>₹${esc(r.spend)}</td><td>${esc(r.clicks)}</td><td>${esc(r.conversions)}</td><td>${esc(r.roas ?? "N/A")}</td></tr>`)
+      ? `<table><thead><tr><th>Date</th><th>Platform</th><th>Campaign</th><th>Spend</th><th>Clicks</th><th>CTR</th><th>Conv.</th><th>ROAS</th></tr></thead><tbody>${rows
+          .map((r) => `<tr><td>${esc(r.date || "—")}</td><td>${esc(r.platform || "—")}</td><td>${esc(r.campaign || "—")}</td><td>${esc(fmtMoney(r.spend, r.currency || moneyCur))}</td><td>${esc(r.clicks ?? "N/A")}</td><td>${esc(fmtNum(r.ctr_pct, "%"))}</td><td>${esc(r.conversions ?? "N/A")}</td><td>${esc(fmtNum(r.roas, "x"))}</td></tr>`)
           .join("")}</tbody></table>`
       : "";
   }
@@ -407,6 +428,7 @@
     showBanner("Loading workspace data…", "info");
     try {
       const session = await apiFetch("/auth/session");
+      state.authMode = session.auth_mode || "none";
       if (session.auth_enabled && !session.authenticated) {
         window.location.href = "/login";
         return;
