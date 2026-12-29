@@ -390,7 +390,13 @@
       $("analyticsTableWrap").innerHTML = "";
       return;
     }
-    const rows = data.rows || [];
+    const allRows = data.rows || [];
+    const filterMode = $("analyticsFilterSelect")?.value || "all";
+    const activeProj = getActiveProject();
+    const brandNeedle = String(activeProj?.brand_name || "").trim().toLowerCase();
+    const rows = (filterMode === "project" && brandNeedle)
+      ? allRows.filter((r) => String(r.campaign || "").toLowerCase().includes(brandNeedle))
+      : allRows;
     const summary = data.summary || {};
     const currencies = Array.isArray(summary.currencies) ? summary.currencies : [];
     const currencyLabel = currencies.length > 1 ? "MIXED" : (currencies[0] || "INR");
@@ -429,7 +435,9 @@
       ? `<table><thead><tr><th>Date</th><th>Platform</th><th>Campaign</th><th>Spend</th><th>Clicks</th><th>CTR</th><th>Conv.</th><th>ROAS</th></tr></thead><tbody>${rows
           .map((r) => `<tr><td>${esc(r.date || "—")}</td><td>${esc(r.platform || "—")}</td><td>${esc(r.campaign || "—")}</td><td>${esc(fmtMoney(r.spend, r.currency || moneyCur))}</td><td>${esc(r.clicks ?? "N/A")}</td><td>${esc(fmtNum(r.ctr_pct, "%"))}</td><td>${esc(r.conversions ?? "N/A")}</td><td>${esc(fmtNum(r.roas, "x"))}</td></tr>`)
           .join("")}</tbody></table>`
-      : "";
+      : (filterMode === "project" && allRows.length
+          ? `<p class="muted">No imported analytics rows match "${esc(activeProj?.brand_name || "")}". Switch filter to "All workspace rows" to view the full dataset.</p>`
+          : "");
   }
 
   async function loadHealthAndWorkspace() {
@@ -650,7 +658,21 @@
     const resRec = (state.summary?.research || []).find((r) => matchesProject(r, project));
     const evalRec = (state.summary?.evaluations || []).find((ev) => matchesProject(ev, project));
     const strategy_md = strat?.strategy_md || `# Strategy Draft — ${project.brand_name}\n\n[VERIFY DETAILS]`;
-    const instagram_calendar_md = `# ${project.brand_name} 7-Day Content Calendar (Draft)\n\n- Day 1: Intro educational post [VERIFY SPECS]\n- Day 2: Audience problem-solution reel [VERIFY OFFER]\n`;
+    const pillars = (Array.isArray(project.content_pillars) && project.content_pillars.length)
+      ? project.content_pillars
+      : ["Education", "Utility", "Community"];
+    const pAt = (i) => pillars[i % pillars.length];
+    const instagram_calendar_md = [
+      `# ${project.brand_name} 7-Day Content Calendar (Draft)`,
+      "",
+      `- Day 1: Awareness hook introducing ${pAt(0)} [VERIFY SPECS]`,
+      `- Day 2: Problem-solution Reel on ${pAt(1)} [VERIFY DETAILS]`,
+      `- Day 3: Educational carousel covering ${pAt(2)} [VERIFY SOURCES]`,
+      `- Day 4: Behind-the-scenes or FAQ post for ${project.target_audience} [VERIFY CLAIMS]`,
+      `- Day 5: Side-by-side buyer checklist under ${pAt(0)} [VERIFY PRICE]`,
+      `- Day 6: Community prompt / poll aligned with ${project.brand_voice} voice [VERIFY OFFER]`,
+      `- Day 7: Weekly recap with clear next-step CTA [VERIFY CTA LINK]`,
+    ].join("\n");
     const supportedChannels = ["instagram", "facebook", "linkedin", "email", "blog", "ad_copy", "landing_page"];
     const channels = (Array.isArray(project.platforms) ? project.platforms : [])
       .map((p) => String(p || "").trim().toLowerCase())
@@ -730,6 +752,8 @@
     if (!file) return;
     $("csvTextArea").value = await file.text();
   });
+
+  $("analyticsFilterSelect").addEventListener("change", renderAnalytics);
 
   $("importCsvBtn").addEventListener("click", async () => {
     const csv_text = $("csvTextArea").value.trim();
