@@ -33,13 +33,10 @@
           <label for="workspaceInput">Workspace</label>
           <input id="workspaceInput" type="text" value="demo" placeholder="demo" autocomplete="off" />
         </div>
-        <div class="control-group" id="apiKeyGroup" hidden>
-          <label for="apiKeyInput">API Key (session only)</label>
-          <input id="apiKeyInput" type="password" placeholder="Enter API_KEY" autocomplete="off" />
-        </div>
         <button class="btn btn-secondary btn-full" id="refreshBtn" type="button">Refresh Workspace</button>
         <button class="btn btn-secondary btn-full" id="themeToggleBtn" type="button">Theme: Dark</button>
-        <p class="auth-note" id="authNote">Checking API status…</p>
+        <button class="btn btn-secondary btn-full" id="logoutBtn" type="button" hidden>Log Out</button>
+        <p class="auth-note" id="authNote">Checking session status…</p>
       </div>
     </aside>
 

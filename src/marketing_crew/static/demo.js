@@ -112,13 +112,10 @@
   }
 
   function headers(extra = {}) {
-    const h = {
+    return {
       "X-Workspace-Id": ($("workspaceInput").value || "demo").trim(),
       ...extra,
     };
-    const key = ($("apiKeyInput").value || "").trim();
-    if (key) h["X-API-Key"] = key;
-    return h;
   }
 
   async function apiFetch(path, opts = {}) {
@@ -409,11 +406,19 @@
   async function loadHealthAndWorkspace() {
     showBanner("Loading workspace data…", "info");
     try {
-      const health = await apiFetch("/health");
-      $("apiKeyGroup").hidden = !health.auth_enabled;
-      $("authNote").textContent = health.auth_enabled
-        ? "API_KEY auth enabled (header sent in session)."
-        : "Local dev mode: API_KEY auth disabled.";
+      const session = await apiFetch("/auth/session");
+      if (session.auth_enabled && !session.authenticated) {
+        window.location.href = "/login";
+        return;
+      }
+      $("logoutBtn").hidden = session.auth_mode !== "cookie";
+      if (session.workspace_scope) {
+        $("workspaceInput").value = session.workspace_scope;
+        $("workspaceInput").disabled = true;
+      }
+      $("authNote").textContent = session.auth_mode === "cookie"
+        ? (session.workspace_scope ? `Signed in (locked to '${session.workspace_scope}').` : "Signed in via HttpOnly session.")
+        : "Local dev mode: auth disabled.";
 
       state.workspace = ($("workspaceInput").value || "demo").trim();
       state.summary = await apiFetch("/v1/workspace/summary");
@@ -482,6 +487,14 @@
   });
 
   $("refreshBtn").addEventListener("click", loadHealthAndWorkspace);
+
+  $("logoutBtn").addEventListener("click", async () => {
+    try {
+      await fetch("/auth/logout", { method: "POST" });
+    } finally {
+      window.location.href = "/login";
+    }
+  });
 
   $("transitionForm").addEventListener("submit", async (e) => {
     e.preventDefault();
